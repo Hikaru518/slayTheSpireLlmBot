@@ -9,6 +9,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from ui.state_view import StateView
+
 
 class MainWindow(tk.Tk):
     """Main application window with placeholder layout regions."""
@@ -38,6 +40,12 @@ class MainWindow(tk.Tk):
         # Give both panes initial weights/sizes; actual sizing can be tuned later.
         self.main_paned.add(self.left_frame, weight=1)
         self.main_paned.add(self.right_frame, weight=3)
+
+        # Right pane: detail area 
+        self.right_frame.columnconfigure(0, weight=1)
+        self.right_frame.rowconfigure(0, weight=1)
+        self.state_view = StateView(self.right_frame)
+        self.state_view.grid(row=0, column=0, sticky="nsew")
 
         # Bottom placeholder
         self.bottom_frame = ttk.Frame(self)
