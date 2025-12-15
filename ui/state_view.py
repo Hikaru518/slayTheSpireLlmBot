@@ -17,6 +17,8 @@ from tkinter import ttk
 from typing import Any
 
 from state_fields import StateField
+from ui.command_reference import CommandReferenceView
+from ui.logs_panel import LogsPanel
 from ui.types import (
     ConnectionStatus,
     HandshakeStatus,
@@ -263,6 +265,14 @@ class StateView(ttk.Frame):
         )
 
         self.notebook.add(self._json_tab, text="State JSON")
+
+        # Command reference tab (T10)
+        self._command_ref_tab = CommandReferenceView(self.notebook)
+        self.notebook.add(self._command_ref_tab, text="Command Reference")
+
+        # Logs tab (T11)
+        self.logs_panel = LogsPanel(self.notebook)
+        self.notebook.add(self.logs_panel, text="Logs")
 
         # Initial placeholder
         self.set_state(None)

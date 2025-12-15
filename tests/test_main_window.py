@@ -51,6 +51,7 @@ class TestMainWindow:
             assert hasattr(window, "right_frame")
             assert hasattr(window, "bottom_frame")
             assert hasattr(window, "main_paned")
+            assert hasattr(window, "command_input")
         finally:
             # Ensure we don't leak a Tk root window.
             window.destroy()
