@@ -33,17 +33,19 @@ class CommandInputView(ttk.Frame):
         parent: tk.Misc,
         *,
         send_func: Callable[[str], None] = send_command,
+        history: CommandHistory | None = None,
         history_limit: int = 50,
+        on_history_updated: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent, padding=(6, 6))
 
         self._send_func = send_func
-        self._history = CommandHistory()
+        self._history = history or CommandHistory()
         self._history_limit = history_limit
+        self._on_history_updated = on_history_updated
 
         self.columnconfigure(0, weight=1)
         self.columnconfigure(1, weight=0)
-        self.rowconfigure(1, weight=1)
 
         self._entry = ttk.Entry(self)
         self._entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
@@ -51,24 +53,6 @@ class CommandInputView(ttk.Frame):
 
         self._send_btn = ttk.Button(self, text="Send", command=self.send)
         self._send_btn.grid(row=0, column=1, sticky="e")
-
-        # History list (label + listbox, newest at top)
-        history_frame = ttk.Frame(self)
-        history_frame.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
-        history_frame.columnconfigure(0, weight=1)
-        history_frame.rowconfigure(1, weight=1)
-
-        history_label = ttk.Label(history_frame, text="Command History (latest on top)")
-        history_label.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-
-        self._history_list = tk.Listbox(history_frame, height=6)
-        self._history_list.grid(row=1, column=0, sticky="nsew")
-
-        scroll_y = ttk.Scrollbar(
-            history_frame, orient="vertical", command=self._history_list.yview
-        )
-        scroll_y.grid(row=1, column=1, sticky="ns")
-        self._history_list.configure(yscrollcommand=scroll_y.set)
 
         # Best-effort: focus input when created.
         try:
@@ -96,7 +80,11 @@ class CommandInputView(ttk.Frame):
         # Record history and append to file (best-effort; errors logged to stderr).
         self._history.add_command(command, now)
         self._append_to_file(now, command)
-        self._refresh_history()
+        if self._on_history_updated is not None:
+            try:
+                self._on_history_updated()
+            except Exception:
+                logger.exception("Failed to notify command history update")
 
         # Clear + refocus for rapid command entry.
         self._entry.delete(0, "end")
@@ -119,18 +107,6 @@ class CommandInputView(ttk.Frame):
                 fp.write(line)
         except Exception:
             logger.exception("Failed to append command to log file")
-
-    def _refresh_history(self) -> None:
-        try:
-            records = self._history.get_history(self._history_limit)
-        except Exception:
-            logger.exception("Failed to refresh command history view")
-            return
-
-        self._history_list.delete(0, "end")
-        for record in records:
-            rendered_ts = record.timestamp.strftime("%H:%M:%S")
-            self._history_list.insert("end", f"{rendered_ts}  {record.command}")
 
 
 __all__ = ["CommandInputView"]

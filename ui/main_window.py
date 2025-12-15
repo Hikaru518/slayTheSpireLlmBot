@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from command_history import CommandHistory
 from ui.command_input import CommandInputView
 from ui.state_view import StateFieldsView, StateView, StatusBarView
 
@@ -58,7 +59,13 @@ class MainWindow(tk.Tk):
         # Right pane: detail area
         self.right_frame.columnconfigure(0, weight=1)
         self.right_frame.rowconfigure(0, weight=1)
-        self.state_view = StateView(self.right_frame)
+
+        # Shared command history store (used by input + right-side tab)
+        self.command_history = CommandHistory()
+
+        self.state_view = StateView(
+            self.right_frame, command_history=self.command_history
+        )
         self.state_view.grid(row=0, column=0, sticky="nsew")
 
         # Bottom placeholder
@@ -66,8 +73,37 @@ class MainWindow(tk.Tk):
         self.bottom_frame.grid(row=2, column=0, sticky="nsew")
         self.bottom_frame.columnconfigure(0, weight=1)
 
-        # Bottom command input 
-        self.command_input = CommandInputView(self.bottom_frame)
+        # Bottom LLM suggestion placeholder (T12)
+        self.llm_suggestion_frame = ttk.LabelFrame(
+            self.bottom_frame, text="LLM Suggestion (placeholder)", padding=(6, 4)
+        )
+        self.llm_suggestion_frame.grid(
+            row=0, column=0, sticky="ew", padx=6, pady=(6, 3)
+        )
+        self.llm_suggestion_frame.columnconfigure(0, weight=1)
+
+        self._llm_action_label = ttk.Label(
+            self.llm_suggestion_frame, text="Suggested action: (TBD)"
+        )
+        self._llm_action_label.grid(row=0, column=0, sticky="w")
+
+        self._llm_reason_label = ttk.Label(
+            self.llm_suggestion_frame, text="Reason: (TBD)"
+        )
+        self._llm_reason_label.grid(row=1, column=0, sticky="w")
+
+        # Bottom command input
+        self.command_input_frame = ttk.LabelFrame(
+            self.bottom_frame, text="Command Input", padding=(6, 6)
+        )
+        self.command_input_frame.grid(row=1, column=0, sticky="ew", padx=6, pady=(3, 6))
+        self.command_input_frame.columnconfigure(0, weight=1)
+
+        self.command_input = CommandInputView(
+            self.command_input_frame,
+            history=self.command_history,
+            on_history_updated=self._on_history_updated,
+        )
         self.command_input.grid(row=0, column=0, sticky="ew")
 
         # Default sash position (make left pane wider initially).
@@ -86,6 +122,20 @@ class MainWindow(tk.Tk):
         except Exception:
             # If sash isn't ready (or platform differs), ignore.
             pass
+
+    def _on_history_updated(self) -> None:
+        # Refresh right-side tab view (Tk main thread).
+        try:
+            self.state_view.command_history_view.refresh()
+        except Exception:
+            # Swallow to avoid breaking command send UX.
+            pass
+
+    def update_llm_suggestion(self, action: str, reason: str) -> None:
+        """Update the LLM suggestion placeholder (call on the Tk main thread)."""
+
+        self._llm_action_label.configure(text=f"Suggested action: {action}")
+        self._llm_reason_label.configure(text=f"Reason: {reason}")
 
 
 __all__ = ["MainWindow"]
