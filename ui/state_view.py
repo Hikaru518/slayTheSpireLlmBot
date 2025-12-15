@@ -16,7 +16,9 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
+from command_history import CommandHistory
 from state_fields import StateField
+from ui.command_history_view import CommandHistoryView
 from ui.command_reference import CommandReferenceView
 from ui.logs_panel import LogsPanel
 from ui.types import (
@@ -228,7 +230,13 @@ class StateFieldsView(ttk.Frame):
 class StateView(ttk.Frame):
     """Right-side detail area: Notebook with a State JSON tab."""
 
-    def __init__(self, parent: tk.Misc) -> None:
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        command_history: CommandHistory | None = None,
+        command_history_limit: int = 50,
+    ) -> None:
         super().__init__(parent)
 
         self.columnconfigure(0, weight=1)
@@ -273,6 +281,15 @@ class StateView(ttk.Frame):
         # Logs tab (T11)
         self.logs_panel = LogsPanel(self.notebook)
         self.notebook.add(self.logs_panel, text="Logs")
+
+        # Command history tab (moved from CommandInputView)
+        self.command_history = command_history or CommandHistory()
+        self.command_history_view = CommandHistoryView(
+            self.notebook,
+            history=self.command_history,
+            history_limit=command_history_limit,
+        )
+        self.notebook.add(self.command_history_view, text="Command History")
 
         # Initial placeholder
         self.set_state(None)

@@ -52,6 +52,29 @@ class TestMainWindow:
             assert hasattr(window, "bottom_frame")
             assert hasattr(window, "main_paned")
             assert hasattr(window, "command_input")
+            # T12: LLM suggestion placeholder region
+            assert hasattr(window, "llm_suggestion_frame")
+            assert hasattr(window, "update_llm_suggestion")
+            # Command history moved to right-side notebook tab
+            assert hasattr(window.state_view, "command_history_view")
         finally:
             # Ensure we don't leak a Tk root window.
+            window.destroy()
+
+    def test_update_llm_suggestion_updates_labels(self) -> None:
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            window.update_llm_suggestion("play Strike", "no better option")
+            assert window._llm_action_label.cget("text") == "Suggested action: play Strike"
+            assert window._llm_reason_label.cget("text") == "Reason: no better option"
+        finally:
             window.destroy()
