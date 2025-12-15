@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from ui.command_input import CommandInputView
 from ui.state_view import StateFieldsView, StateView, StatusBarView
 
 
@@ -63,6 +64,11 @@ class MainWindow(tk.Tk):
         # Bottom placeholder
         self.bottom_frame = ttk.Frame(self)
         self.bottom_frame.grid(row=2, column=0, sticky="nsew")
+        self.bottom_frame.columnconfigure(0, weight=1)
+
+        # Bottom command input 
+        self.command_input = CommandInputView(self.bottom_frame)
+        self.command_input.grid(row=0, column=0, sticky="ew")
 
         # Default sash position (make left pane wider initially).
         # Needs to run after geometry is initialized.

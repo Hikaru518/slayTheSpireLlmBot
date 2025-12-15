@@ -16,10 +16,13 @@ lines into stdin. The GUI should still start.
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import logging
 import queue
 from typing import Any
 
+from config import BOT_LOG_DIR
+from logging_config import LoggingConfig
 from state_fields import StateField
 from state_store import extract_fields, update_state
 from transport import StdinReaderThread, send_ready
@@ -31,16 +34,22 @@ logger = logging.getLogger(__name__)
 
 
 def _configure_logging() -> None:
-    # Keep protocol channel (stdout) clean; StreamHandler defaults to stderr.
-    logging.basicConfig(
-        level=logging.INFO,
-        format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    # Keep protocol channel (stdout) clean.
+    # Use LoggingConfig to log to: stderr + file + GUI queue.
+    # NOTE: the queue itself is created in main() and passed in.
+    return
 
 
 def main() -> None:
-    _configure_logging()
+    # Queue for Logs panel (T11)
+    log_queue: queue.Queue[str] = queue.Queue()
+
+    # Configure logging: stderr + file + GUI queue.
+    LoggingConfig(
+        log_dir=BOT_LOG_DIR,
+        log_level=logging.INFO,
+        log_queue=log_queue,
+    )
 
     state_queue: queue.Queue[dict[str, Any]] = queue.Queue()
 
@@ -65,6 +74,22 @@ def main() -> None:
         )
     )
 
+    def poll_log_queue() -> None:
+        # Consume logs in batches to avoid frequent UI updates.
+        batch: list[str] = []
+        try:
+            for _ in range(10):
+                batch.append(log_queue.get_nowait())
+        except queue.Empty:
+            pass
+        except Exception:
+            logger.exception("Unexpected error while consuming log queue")
+
+        if batch:
+            window.state_view.logs_panel.append_lines(batch)
+
+        window.after(100, poll_log_queue)
+
     def poll_state_queue() -> None:
         latest: dict[str, Any] | None = None
 
@@ -77,6 +102,15 @@ def main() -> None:
             logger.exception("Unexpected error while consuming state queue")
 
         if latest is not None:
+            # Log full state JSON to file/stderr for debugging.
+            # GUI Logs panel will truncate very long lines (see logging_config.QueueHandler).
+            try:
+                rendered = json.dumps(
+                    latest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                )
+            except Exception:
+                rendered = str(latest)
+            logger.info("Received state update: %s", rendered)
             update_state(latest)
             window.state_view.set_state(latest)
             extracted = extract_fields(latest)
@@ -112,6 +146,7 @@ def main() -> None:
     window.protocol("WM_DELETE_WINDOW", on_close)
 
     # Start polling loop.
+    window.after(100, poll_log_queue)
     window.after(100, poll_state_queue)
 
     window.mainloop()
