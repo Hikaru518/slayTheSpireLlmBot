@@ -1,6 +1,8 @@
 """State view components for v0.1.
 
 T5: Show latest raw state JSON in a tab.
+T6: Show a left-side categorized view of common fields.
+T7: Show a top status bar for connection/handshake and key fields.
 
 Design notes:
 - UI updates must happen on the Tk main thread.
@@ -13,6 +15,212 @@ import json
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
+
+from state_fields import StateField
+from ui.types import (
+    ConnectionStatus,
+    HandshakeStatus,
+    RenderedStatusBarData,
+    StatusBarData,
+    StatusField,
+)
+
+
+def _format_value(value: Any) -> str:
+    """Best-effort formatting for compact, human-readable field display."""
+
+    if value is None:
+        return "N/A"
+
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+
+    if isinstance(value, (list, dict)):
+        try:
+            rendered = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        except TypeError:
+            rendered = str(value)
+    else:
+        rendered = str(value)
+
+    # Keep the left panel readable.
+    if len(rendered) > 200:
+        return rendered[:197] + "..."
+    return rendered
+
+
+class StatusBarView(ttk.Frame):
+    """Top status bar."""
+
+    def __init__(self, parent: tk.Misc) -> None:
+        super().__init__(parent, padding=(6, 4))
+
+        self.columnconfigure(0, weight=1)
+
+        # Raw (typed) values. This makes it easy for readers to learn what each
+        # field *can be* by checking `ui/types.py:StatusBarData`.
+        self._raw: StatusBarData = {
+            "connection": ConnectionStatus.UNKNOWN,
+            "handshake": HandshakeStatus.UNKNOWN,
+            "ready_for_command": None,
+            "in_game": None,
+            "screen_type": None,
+            "last_state_ts": None,
+            "error": None,
+        }
+
+        # Rendered values (strings shown in the UI). We keep this separate from
+        # `_raw` so the widget update path can cheaply diff strings and only
+        # update labels when the displayed value changes.
+        # (Also avoids tk.Variable, which can trigger unraisable exceptions in
+        # tests without a Tk mainloop.)
+        self._rendered: RenderedStatusBarData = {
+            StatusField.CONNECTION: ConnectionStatus.UNKNOWN.value,
+            StatusField.HANDSHAKE: HandshakeStatus.UNKNOWN.value,
+            StatusField.READY_FOR_COMMAND: "N/A",
+            StatusField.IN_GAME: "N/A",
+            StatusField.SCREEN_TYPE: "N/A",
+            StatusField.LAST_STATE_TS: "N/A",
+            StatusField.ERROR: "N/A",
+        }
+
+        # Styles (error highlight).
+        self._style = ttk.Style()
+        self._style.configure("StatusBarError.TLabel", foreground="red")
+
+        bar = ttk.Frame(self)
+        bar.grid(row=0, column=0, sticky="ew")
+
+        # Lay out as a single row of "Key: Value" pairs.
+        self._value_labels: dict[StatusField, ttk.Label] = {}
+        fields: list[tuple[str, StatusField]] = [
+            ("Connection", StatusField.CONNECTION),
+            ("Handshake", StatusField.HANDSHAKE),
+            ("ready_for_command", StatusField.READY_FOR_COMMAND),
+            ("in_game", StatusField.IN_GAME),
+            ("screen_type", StatusField.SCREEN_TYPE),
+            ("last_state_ts", StatusField.LAST_STATE_TS),
+            ("error", StatusField.ERROR),
+        ]
+
+        col = 0
+        for title, field in fields:
+            key_label = ttk.Label(bar, text=f"{title}:")
+            key_label.grid(row=0, column=col, sticky="w", padx=(0, 4))
+            col += 1
+
+            value_label = ttk.Label(bar, text=self._rendered[field])
+            value_label.grid(row=0, column=col, sticky="w", padx=(0, 12))
+            col += 1
+
+            self._value_labels[field] = value_label
+
+        # Let the last column expand so the row uses available width.
+        bar.columnconfigure(col - 1, weight=1)
+
+    def update_status(self, data: StatusBarData) -> None:
+        """Update status bar values (call on the Tk main thread)."""
+
+        if "connection" in data:
+            self._raw["connection"] = data["connection"]
+            self._set_value(StatusField.CONNECTION, data["connection"].value)
+        if "handshake" in data:
+            self._raw["handshake"] = data["handshake"]
+            self._set_value(StatusField.HANDSHAKE, data["handshake"].value)
+        if "ready_for_command" in data:
+            self._raw["ready_for_command"] = data["ready_for_command"]
+            self._set_value(
+                StatusField.READY_FOR_COMMAND, _format_value(data["ready_for_command"])
+            )
+        if "in_game" in data:
+            self._raw["in_game"] = data["in_game"]
+            self._set_value(StatusField.IN_GAME, _format_value(data["in_game"]))
+        if "screen_type" in data:
+            self._raw["screen_type"] = data["screen_type"]
+            self._set_value(StatusField.SCREEN_TYPE, _format_value(data["screen_type"]))
+        if "last_state_ts" in data:
+            self._raw["last_state_ts"] = data["last_state_ts"]
+            self._set_value(
+                StatusField.LAST_STATE_TS, _format_value(data["last_state_ts"])
+            )
+        if "error" in data:
+            # Error needs to be obvious. Treat falsy/None as N/A.
+            self._raw["error"] = data["error"]
+            self._set_value(StatusField.ERROR, _format_value(data["error"]))
+
+        # Highlight error if present.
+        is_error = self._rendered[StatusField.ERROR] not in ("N/A", "", "None")
+        self._value_labels[StatusField.ERROR].configure(
+            style="StatusBarError.TLabel" if is_error else "TLabel"
+        )
+
+    def _set_value(self, field: StatusField, value: str) -> None:
+        if self._rendered.get(field) == value:
+            return
+        self._rendered[field] = value
+        self._value_labels[field].configure(text=value)
+
+
+class StateFieldsView(ttk.Frame):
+    """Left-side categorized view of common state fields (T6)."""
+
+    def __init__(self, parent: tk.Misc) -> None:
+        super().__init__(parent)
+
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=0)
+        self.rowconfigure(1, weight=0)
+        self.rowconfigure(2, weight=1)
+
+        self._last_rendered: dict[StateField, str] = {}
+        self._value_labels: dict[StateField, ttk.Label] = {}
+
+        top_level = ttk.LabelFrame(self, text="State (top-level)")
+        game_state = ttk.LabelFrame(self, text="State (game_state)")
+
+        top_level.grid(row=0, column=0, sticky="nsew", padx=6, pady=(6, 3))
+        game_state.grid(row=1, column=0, sticky="nsew", padx=6, pady=(3, 6))
+
+        for frame in (top_level, game_state):
+            frame.columnconfigure(0, weight=0)
+            frame.columnconfigure(1, weight=1)
+
+        # Top-level fields
+        self._add_field_row(
+            top_level, 0, "available_commands", StateField.AVAILABLE_COMMANDS
+        )
+        self._add_field_row(
+            top_level, 1, "ready_for_command", StateField.READY_FOR_COMMAND
+        )
+        self._add_field_row(top_level, 2, "in_game", StateField.IN_GAME)
+        self._add_field_row(top_level, 3, "error", StateField.ERROR)
+
+        # game_state-derived field(s)
+        self._add_field_row(game_state, 0, "screen_type", StateField.SCREEN_TYPE)
+
+        # Initial placeholders
+        self.update_fields({})
+
+    def _add_field_row(
+        self, parent: ttk.LabelFrame, row: int, label: str, field: StateField
+    ) -> None:
+        name_label = ttk.Label(parent, text=f"{label}:")
+        name_label.grid(row=row, column=0, sticky="w", padx=(8, 6), pady=4)
+
+        value_label = ttk.Label(parent, text="N/A", anchor="w", justify="left")
+        value_label.grid(row=row, column=1, sticky="ew", padx=(0, 8), pady=4)
+
+        self._value_labels[field] = value_label
+
+    def update_fields(self, fields: dict[StateField, Any]) -> None:
+        """Update visible field values; only mutate labels when changed."""
+
+        for field, label in self._value_labels.items():
+            new_text = _format_value(fields.get(field))
+            if self._last_rendered.get(field) == new_text:
+                continue
+            label.configure(text=new_text)
+            self._last_rendered[field] = new_text
 
 
 class StateView(ttk.Frame):
@@ -75,4 +283,4 @@ class StateView(ttk.Frame):
         self._json_text.configure(state="disabled")
 
 
-__all__ = ["StateView"]
+__all__ = ["StatusBarView", "StateFieldsView", "StateView"]
