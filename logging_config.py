@@ -221,3 +221,19 @@ class LoggingConfig:
             Log file path, or None if file handler creation failed
         """
         return self.log_file_path
+
+
+def setup_logging(
+    *,
+    log_dir: Path,
+    log_level: int = logging.DEBUG,
+    log_queue: Optional[queue.Queue] = None,
+) -> LoggingConfig:
+    """Configure the root logger and return the configuration object.
+
+    This small wrapper exists to align with the iteration v0.1 design doc wording
+    (`logging_config.setup_logging()`), while keeping the underlying implementation
+    in `LoggingConfig`.
+    """
+
+    return LoggingConfig(log_dir=log_dir, log_level=log_level, log_queue=log_queue)

@@ -17,7 +17,7 @@ from ui.state_view import StateFieldsView, StateView, StatusBarView
 class MainWindow(tk.Tk):
     """Main application window with placeholder layout regions."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, command_history: CommandHistory | None = None) -> None:
         super().__init__()
 
         self.title("Slay the Spire LLM Bot (v0.1)")
@@ -61,7 +61,7 @@ class MainWindow(tk.Tk):
         self.right_frame.rowconfigure(0, weight=1)
 
         # Shared command history store (used by input + right-side tab)
-        self.command_history = CommandHistory()
+        self.command_history = command_history or CommandHistory()
 
         self.state_view = StateView(
             self.right_frame, command_history=self.command_history
