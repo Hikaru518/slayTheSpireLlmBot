@@ -119,6 +119,34 @@ class TestDeepSeekClient:
         assert action == "END"
         assert "No good plays" in reason
 
+    def test_reasoning_content_not_in_returned_reason(
+        self, monkeypatch: "MonkeyPatch"
+    ) -> None:
+        """Test: reasoning_content is not included in the returned (action, reason) for GUI display."""
+
+        def fake_post(*args: Any, **kwargs: Any) -> FakeResponse:
+            return FakeResponse(
+                status_code=200,
+                json_data={
+                    "choices": [
+                        {
+                            "message": {
+                                "reasoning_content": "THOUGHTS: this is long chain-of-thought...",
+                                "content": '{"action":"WAIT","reason":"Keep going."}',
+                            }
+                        }
+                    ]
+                },
+            )
+
+        monkeypatch.setattr("llm_client.requests.post", fake_post)
+
+        client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
+        action, reason = client.generate_suggestion("prompt")
+        assert action == "WAIT"
+        assert reason == "Keep going."
+        assert "THOUGHTS" not in reason
+
     def test_timeout_returns_wait(self, monkeypatch: "MonkeyPatch") -> None:
         """Test 5: requests timeout returns WAIT with a readable reason."""
 

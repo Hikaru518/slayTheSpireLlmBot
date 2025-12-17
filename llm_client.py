@@ -41,7 +41,9 @@ class LLMClient(ABC):
 
 def _strip_code_fences(text: str) -> str:
     # Removes ```...``` fences if the model wraps JSON in a code block.
-    return re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.IGNORECASE)
+    return re.sub(
+        r"^\s*```(?:json)?\s*|\s*```\s*$", "", text.strip(), flags=re.IGNORECASE
+    )
 
 
 def _extract_first_json_object(text: str) -> dict[str, Any] | None:
@@ -86,7 +88,9 @@ def _parse_action_reason(text: str) -> tuple[str, str]:
     # Action: ...
     # Reason: ...
     action_match = re.search(r"(?im)^\s*action\s*:\s*(.+?)\s*$", cleaned)
-    reason_match = re.search(r"(?im)^\s*(reason|rationale|explanation)\s*:\s*(.+?)\s*$", cleaned)
+    reason_match = re.search(
+        r"(?im)^\s*(reason|rationale|explanation)\s*:\s*(.+?)\s*$", cleaned
+    )
     if action_match:
         action = action_match.group(1).strip()
         reason = reason_match.group(2).strip() if reason_match else ""
@@ -113,7 +117,10 @@ class DeepSeekClient(LLMClient):
             raise TypeError("prompt must be a string")
 
         if not self.config.api_key:
-            return "WAIT", "LLM API key missing (set STS_LLM_API_KEY or DEEPSEEK_API_KEY)."
+            return (
+                "WAIT",
+                "LLM API key missing (set STS_LLM_API_KEY or DEEPSEEK_API_KEY).",
+            )
 
         url = self._endpoint()
         headers = {
@@ -127,6 +134,15 @@ class DeepSeekClient(LLMClient):
             "max_tokens": self.config.max_tokens,
         }
 
+        logger.info(
+            "LLM request: provider=deepseek model=%s url=%s temperature=%s max_tokens=%s prompt_len=%d",
+            self.config.model,
+            url,
+            self.config.temperature,
+            self.config.max_tokens,
+            len(prompt),
+        )
+
         try:
             resp = requests.post(
                 url,
@@ -135,8 +151,12 @@ class DeepSeekClient(LLMClient):
                 timeout=self.config.timeout_seconds,
             )
         except requests.exceptions.Timeout:
+            logger.warning(
+                "LLM request timed out (timeout=%ss)", self.config.timeout_seconds
+            )
             return "WAIT", "LLM request timed out."
         except requests.exceptions.RequestException as e:
+            logger.warning("LLM request failed: %s", e)
             return "WAIT", f"LLM request failed: {e}"
 
         # Try to parse JSON body for both success and error paths.
@@ -147,6 +167,7 @@ class DeepSeekClient(LLMClient):
             data = None
 
         if resp.status_code != 200:
+            logger.warning("LLM response error: http_status=%s", resp.status_code)
             # Extract a useful error message.
             error_msg = ""
             if isinstance(data, dict):
@@ -162,9 +183,15 @@ class DeepSeekClient(LLMClient):
                 except Exception:
                     error_msg = ""
 
+            if error_msg:
+                logger.warning("LLM error body: %s", error_msg)
+
             status = resp.status_code
             if status in (401, 403):
-                return "WAIT", f"LLM authentication failed (HTTP {status}). {error_msg}".strip()
+                return (
+                    "WAIT",
+                    f"LLM authentication failed (HTTP {status}). {error_msg}".strip(),
+                )
             if status == 429:
                 return "WAIT", f"LLM rate limited (HTTP 429). {error_msg}".strip()
             return "WAIT", f"LLM error (HTTP {status}). {error_msg}".strip()
@@ -183,16 +210,37 @@ class DeepSeekClient(LLMClient):
 
         content = msg.get("content")
         reasoning = msg.get("reasoning_content")
-        parts: list[str] = []
-        if isinstance(reasoning, str) and reasoning.strip():
-            parts.append(reasoning.strip())
-        if isinstance(content, str) and content.strip():
-            parts.append(content.strip())
-        text = "\n\n".join(parts).strip()
-        if not text:
+        reasoning_text = reasoning.strip() if isinstance(reasoning, str) else ""
+        content_text = content.strip() if isinstance(content, str) else ""
+
+        # For logging/debugging: keep the full raw output (reasoning + content).
+        full_parts: list[str] = []
+        if reasoning_text:
+            full_parts.append(reasoning_text)
+        if content_text:
+            full_parts.append(content_text)
+        full_text = "\n\n".join(full_parts).strip()
+
+        # For UI/result: do NOT include reasoning_content (chain-of-thought) in parsing/display.
+        parse_text = content_text or full_text
+
+        if not parse_text:
             return "WAIT", "LLM response content is empty."
 
-        action, reason = _parse_action_reason(text)
+        # Log raw model output text (full).
+        if full_text:
+            logger.info("LLM raw output:\n%s", full_text)
+        if reasoning_text:
+            logger.info("LLM reasoning_content (not shown in GUI):\n%s", reasoning_text)
+        if content_text:
+            logger.info("LLM content:\n%s", content_text)
+
+        action, reason = _parse_action_reason(parse_text)
+        logger.info(
+            "LLM parsed suggestion: action=%s reason=%s",
+            action,
+            reason,
+        )
         return action, reason
 
 
@@ -240,5 +288,3 @@ __all__ = [
     "AnthropicClient",
     "create_llm_client",
 ]
-
-

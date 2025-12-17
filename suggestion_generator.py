@@ -1,0 +1,270 @@
+"""suggestion_generator.py (v0.2 T4)
+
+Coordinates the full suggestion generation pipeline:
+- trigger-condition checks based on CommunicationMod state
+- prompt rendering (PromptEngine)
+- async LLM call (LLMClient) using a single-worker ThreadPoolExecutor
+- cancellation when newer state arrives
+
+This module must not print to stdout (stdout is protocol-only).
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import Future, ThreadPoolExecutor
+import logging
+import threading
+import time
+from typing import Any, Optional
+
+from knowledge_base import KnowledgeBase
+from state_store import extract_prompt_entities
+
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def _safe_list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else []
+
+
+def _norm_command_token(v: Any) -> str:
+    if not isinstance(v, str):
+        return ""
+    return v.strip().lower()
+
+
+def _command_name(command: str) -> str:
+    # Command verb is the first token.
+    if not isinstance(command, str):
+        return ""
+    parts = command.strip().split()
+    return parts[0].strip().lower() if parts else ""
+
+
+class SuggestionGenerator:
+    """Asynchronous LLM suggestion generator (single in-flight task)."""
+
+    def __init__(
+        self,
+        *,
+        prompt_engine: Any,
+        llm_client: Any,
+        knowledge_base: KnowledgeBase | None = None,
+        min_interval_seconds: float = 1.0,
+        supported_screen_types: Optional[set[str]] = None,
+    ) -> None:
+        self.prompt_engine = prompt_engine
+        self.llm_client = llm_client
+        self.knowledge_base = knowledge_base
+
+        self.min_interval_seconds = float(min_interval_seconds)
+        self.supported_screen_types = (
+            {s.strip().upper() for s in supported_screen_types}
+            if supported_screen_types is not None
+            else None
+        )
+
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="llm_suggestion"
+        )
+        self._lock = threading.Lock()
+        self._current_future: Future[tuple[str, str]] | None = None
+        self._generation_id = 0
+        self._last_submit_ts = 0.0
+        self._last_fingerprint: str | None = None
+
+    def shutdown(self) -> None:
+        """Shutdown the underlying executor."""
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            logger.exception("Failed to shutdown suggestion generator executor")
+
+    def cancel_inflight(self) -> bool:
+        """Cancel the current in-flight suggestion, if any."""
+        with self._lock:
+            fut = self._current_future
+            self._generation_id += 1  # invalidate running task result
+        if fut is None:
+            return False
+        try:
+            return fut.cancel()
+        except Exception:
+            return False
+
+    def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
+        if not isinstance(state, dict):
+            return False, "state is not a dict"
+
+        if state.get("ready_for_command") is not True:
+            return False, "not ready_for_command"
+
+        if state.get("in_game") is not True:
+            return False, "not in_game"
+
+        game_state = state.get("game_state")
+        if not isinstance(game_state, dict):
+            return False, "missing game_state"
+
+        screen_type = game_state.get("screen_type")
+        if not isinstance(screen_type, str) or not screen_type.strip():
+            return False, "missing screen_type"
+
+        st = screen_type.strip().upper()
+        if (
+            self.supported_screen_types is not None
+            and st not in self.supported_screen_types
+        ):
+            return False, f"unsupported screen_type: {st}"
+
+        now = time.time()
+        if (
+            self.min_interval_seconds > 0
+            and (now - self._last_submit_ts) < self.min_interval_seconds
+        ):
+            return False, "rate limited by min_interval_seconds"
+
+        # Fingerprint to avoid resubmitting identical context repeatedly.
+        available = _safe_list(state.get("available_commands"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        screen_state = _safe_dict(game_state.get("screen_state"))
+        fp = f"{st}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
+        if self._last_fingerprint == fp:
+            return False, "duplicate state fingerprint"
+
+        return True, "ok"
+
+    def request_suggestion(
+        self, state: dict[str, Any]
+    ) -> Future[tuple[str, str]] | None:
+        """Request an async suggestion for the given state.
+
+        - If trigger conditions fail, returns None (no task submitted).
+        - If a new request comes in, cancels the prior future (best-effort) and invalidates its result.
+        """
+
+        ok, reason = self._should_trigger(state)
+        if not ok:
+            logger.debug("Suggestion trigger skipped: %s", reason)
+            return None
+
+        game_state = _safe_dict(state.get("game_state"))
+        screen_type = str(game_state.get("screen_type", "")).strip()
+
+        with self._lock:
+            # Cancel any in-flight suggestion (best-effort).
+            prev = self._current_future
+            self._generation_id += 1
+            gen_id = self._generation_id
+            self._last_submit_ts = time.time()
+            # Update fingerprint now to avoid double-submits.
+            available = _safe_list(state.get("available_commands"))
+            choice_list = _safe_list(game_state.get("choice_list"))
+            screen_state = _safe_dict(game_state.get("screen_state"))
+            self._last_fingerprint = f"{screen_type.strip().upper()}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
+
+        if prev is not None and not prev.done():
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+
+        fut: Future[tuple[str, str]] = self._executor.submit(
+            self._run_generation, gen_id, screen_type, state
+        )
+
+        with self._lock:
+            self._current_future = fut
+
+        return fut
+
+    def _run_generation(
+        self, gen_id: int, screen_type: str, state: dict[str, Any]
+    ) -> tuple[str, str]:
+        # If a newer generation was requested, ignore this result.
+        with self._lock:
+            if gen_id != self._generation_id:
+                return "WAIT", "Cancelled due to newer state."
+
+        try:
+            knowledge_payload: dict[str, Any] = {}
+            if self.knowledge_base is not None:
+                entities = extract_prompt_entities(state)
+                knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                    character=(
+                        entities.get("character")
+                        if isinstance(entities.get("character"), str)
+                        else None
+                    ),
+                    cards=(
+                        entities.get("cards")
+                        if isinstance(entities.get("cards"), list)
+                        else None
+                    ),
+                    relics=(
+                        entities.get("relics")
+                        if isinstance(entities.get("relics"), list)
+                        else None
+                    ),
+                    potions=(
+                        entities.get("potions")
+                        if isinstance(entities.get("potions"), list)
+                        else None
+                    ),
+                )
+
+            prompt = self.prompt_engine.render(
+                scene_type=screen_type,
+                state=state,
+                knowledge=knowledge_payload,
+            )
+
+            logger.info(
+                "LLM prompt (screen_type=%s, gen_id=%s):\n%s",
+                screen_type,
+                gen_id,
+                prompt,
+            )
+
+            action, reason = self.llm_client.generate_suggestion(prompt)
+        except Exception as e:
+            logger.exception("Suggestion generation failed")
+            return "WAIT", f"Suggestion generation failed: {e}"
+
+        # Final guard: if stale, ignore result.
+        with self._lock:
+            if gen_id != self._generation_id:
+                return "WAIT", "Cancelled due to newer state."
+
+        # Validate command against available_commands (case-insensitive).
+        available = _safe_list(state.get("available_commands"))
+        allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
+        verb = _command_name(action)
+        if allowed and verb and verb not in allowed:
+            return (
+                "WAIT",
+                f"Invalid suggested command '{action}' (verb='{verb}') not in available_commands={sorted(allowed)}.",
+            )
+
+        if not isinstance(action, str) or not action.strip():
+            return "WAIT", "LLM returned empty action."
+
+        logger.info(
+            "LLM suggestion result (screen_type=%s, gen_id=%s): action=%s reason=%s",
+            screen_type,
+            gen_id,
+            action.strip(),
+            reason,
+        )
+
+        return action.strip(), (
+            reason.strip() if isinstance(reason, str) else str(reason)
+        )
+
+
+__all__ = ["SuggestionGenerator"]

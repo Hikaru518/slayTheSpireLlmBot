@@ -15,8 +15,12 @@ from typing import Any
 
 from command_history import CommandHistory
 from config import BOT_LOG_DIR
+from config import get_llm_config
 from knowledge_base import KnowledgeBase
+from llm_client import create_llm_client
 from logging_config import setup_logging
+from prompt_engine import PromptEngine
+from suggestion_generator import SuggestionGenerator
 from state_fields import StateField
 from state_store import extract_fields, update_state
 from transport import StdinReaderThread, send_ready
@@ -35,8 +39,9 @@ def run_gui() -> None:
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=log_queue)
 
     # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
+    kb = KnowledgeBase()
     try:
-        KnowledgeBase().load_all()
+        kb.load_all()
     except Exception:
         logger.exception("Knowledge base failed to load (continuing without it)")
 
@@ -48,6 +53,27 @@ def run_gui() -> None:
 
     # Construct GUI first (on main thread).
     window = MainWindow(command_history=command_history)
+
+    # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
+    suggestion_generator: SuggestionGenerator | None = None
+    suggestion_future = None
+    try:
+        llm_cfg = get_llm_config()
+        if llm_cfg.api_key:
+            client = create_llm_client(llm_cfg)
+            suggestion_generator = SuggestionGenerator(
+                prompt_engine=PromptEngine(),
+                llm_client=client,
+                knowledge_base=kb,
+                min_interval_seconds=1.0,
+            )
+            logger.info("LLM suggestion generator enabled.")
+        else:
+            logger.info("LLM suggestion generator disabled (no API key).")
+    except Exception:
+        logger.exception(
+            "Failed to initialize LLM suggestion generator (continuing without it)"
+        )
 
     # Start stdin reader thread (background).
     reader = StdinReaderThread(state_queue)
@@ -131,6 +157,29 @@ def run_gui() -> None:
                 )
             )
 
+            # Request an async LLM suggestion (best-effort; non-blocking).
+            nonlocal suggestion_future
+            if suggestion_generator is not None:
+                try:
+                    maybe = suggestion_generator.request_suggestion(latest)
+                    if maybe is not None:
+                        suggestion_future = maybe
+                except Exception:
+                    logger.exception("Failed to request LLM suggestion")
+
+        # If a suggestion finished, update the GUI placeholder (Tk thread).
+        if (
+            suggestion_future is not None
+            and getattr(suggestion_future, "done", lambda: False)()
+        ):
+            try:
+                action, reason = suggestion_future.result(timeout=0)
+                window.update_llm_suggestion(action, reason)
+            except Exception:
+                logger.exception("Failed to consume LLM suggestion future")
+            finally:
+                suggestion_future = None
+
         # Schedule next poll.
         window.after(100, poll_state_queue)
 
@@ -139,6 +188,11 @@ def run_gui() -> None:
             reader.stop()
         except Exception:
             logger.exception("Failed to stop stdin reader thread")
+        try:
+            if suggestion_generator is not None:
+                suggestion_generator.shutdown()
+        except Exception:
+            logger.exception("Failed to shutdown suggestion generator")
         window.destroy()
 
     window.protocol("WM_DELETE_WINDOW", on_close)
@@ -151,5 +205,3 @@ def run_gui() -> None:
 
 
 __all__ = ["run_gui"]
-
-

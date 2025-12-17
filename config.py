@@ -33,11 +33,11 @@ class LLMConfig:
 
     provider: LLMProvider = "deepseek"
     api_key: str | None = None
-    model: str = "deepseek-reasoner"  # also supports "deepseek-reasoner"
+    model: str = "deepseek-chat"  # also supports "deepseek-reasoner"
     temperature: float = 0.2
     max_tokens: int = 512
     base_url: str = "https://api.deepseek.com/v1"
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 180.0
 
 
 def _parse_int_env(value: str | None, *, default: int) -> int:
