@@ -6,6 +6,7 @@ Test coverage:
 3. extract_fields() extracts common top-level and nested fields
 4. extract_fields() handles missing fields without crashing
 5. extract_fields() handles non-dict game_state gracefully
+6. extract_prompt_entities() filters empty potion slots (Potion Slot / localized names)
 """
 
 from __future__ import annotations
@@ -90,3 +91,18 @@ class TestStateStore:
         state: dict[str, Any] = {"game_state": "not-a-dict"}
         extracted = state_store.extract_fields(state)
         assert extracted[StateField.SCREEN_TYPE] is None
+
+    def test_extract_prompt_entities_filters_empty_potion_slots(self) -> None:
+        """Test 6: extract_prompt_entities() excludes empty potion slots."""
+
+        state: dict[str, Any] = {
+            "game_state": {
+                "potions": [
+                    {"id": "Potion Slot", "name": "Potion Slot"},
+                    {"id": "Explosive Potion", "name": "Explosive Potion"},
+                ]
+            }
+        }
+
+        entities = state_store.extract_prompt_entities(state)
+        assert entities["potions"] == ["Explosive Potion"]
