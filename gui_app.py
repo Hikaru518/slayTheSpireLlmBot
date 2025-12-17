@@ -56,7 +56,6 @@ def run_gui() -> None:
 
     # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
     suggestion_generator: SuggestionGenerator | None = None
-    suggestion_future = None
     try:
         llm_cfg = get_llm_config()
         if llm_cfg.api_key:
@@ -67,7 +66,10 @@ def run_gui() -> None:
                 knowledge_base=kb,
                 min_interval_seconds=1.0,
             )
-            logger.info("LLM suggestion generator enabled.")
+            window.set_suggestion_generator(suggestion_generator)
+            logger.info(
+                "LLM suggestion generator enabled (manual trigger via Query LLM button)."
+            )
         else:
             logger.info("LLM suggestion generator disabled (no API key).")
     except Exception:
@@ -111,6 +113,11 @@ def run_gui() -> None:
             window.state_view.logs_panel.append_lines(batch)
 
         window.after(100, poll_log_queue)
+
+    def poll_suggestion_future() -> None:
+        """Poll suggestion future completion (for manual Query LLM button)."""
+        window.poll_suggestion_future()
+        window.after(100, poll_suggestion_future)
 
     def poll_state_queue() -> None:
         latest: dict[str, Any] | None = None
@@ -157,28 +164,8 @@ def run_gui() -> None:
                 )
             )
 
-            # Request an async LLM suggestion (best-effort; non-blocking).
-            nonlocal suggestion_future
-            if suggestion_generator is not None:
-                try:
-                    maybe = suggestion_generator.request_suggestion(latest)
-                    if maybe is not None:
-                        suggestion_future = maybe
-                except Exception:
-                    logger.exception("Failed to request LLM suggestion")
-
-        # If a suggestion finished, update the GUI placeholder (Tk thread).
-        if (
-            suggestion_future is not None
-            and getattr(suggestion_future, "done", lambda: False)()
-        ):
-            try:
-                action, reason = suggestion_future.result(timeout=0)
-                window.update_llm_suggestion(action, reason)
-            except Exception:
-                logger.exception("Failed to consume LLM suggestion future")
-            finally:
-                suggestion_future = None
+            # Update current state for manual LLM query button.
+            window.set_current_state(latest)
 
         # Schedule next poll.
         window.after(100, poll_state_queue)
@@ -197,9 +184,10 @@ def run_gui() -> None:
 
     window.protocol("WM_DELETE_WINDOW", on_close)
 
-    # Start polling loop.
+    # Start polling loops.
     window.after(100, poll_log_queue)
     window.after(100, poll_state_queue)
+    window.after(100, poll_suggestion_future)
 
     window.mainloop()
 
