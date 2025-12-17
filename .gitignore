@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# virtual environment
+venv/
+env/
+ENV/
+.venv/
+.ENV/
+
+# test related
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+*.cover
+.hypothesis/
+
+# log files
+*.log
+test_logs/
+llm_slay_the_spire_log/
+
+# build and distribution
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# type checking
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# environment variables
+.env
+.env.local
+
+# Local LLM config (contains secrets)
+llm_config.json
+
+# tmp files
+*.tmp
+*.bak
+*.swp
+stderr.log
+
+# cursor related
+.cursor/
+
+# iteration documentation
+docs/iteration_docs/
+
+# test
+/debug

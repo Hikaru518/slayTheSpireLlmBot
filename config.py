@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import json
+import logging
+import os
 from pathlib import Path
+from typing import Literal
 
 # Directory to store command log files.
 COMMAND_LOG_DIR: Path = Path("command_logs")
@@ -12,4 +17,167 @@ COMMAND_LOG_FILE: str = "commands.log"
 # Directory to store bot runtime logs (stderr/file/GUI queue share the same source).
 BOT_LOG_DIR: Path = Path("llm_slay_the_spire_log")
 
-__all__ = ["BOT_LOG_DIR", "COMMAND_LOG_DIR", "COMMAND_LOG_FILE"]
+LLMProvider = Literal["deepseek", "openai", "anthropic"]
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class LLMConfig:
+    """LLM client configuration (v0.2 T2).
+
+    Notes:
+    - v0.2 stores secrets in plaintext configuration (no secrets manager).
+    - For developer convenience, environment variables override defaults.
+    """
+
+    provider: LLMProvider = "deepseek"
+    api_key: str | None = None
+    model: str = "deepseek-reasoner"  # also supports "deepseek-reasoner"
+    temperature: float = 0.2
+    max_tokens: int = 512
+    base_url: str = "https://api.deepseek.com/v1"
+    timeout_seconds: float = 30.0
+
+
+def _parse_int_env(value: str | None, *, default: int) -> int:
+    if value is None or value.strip() == "":
+        return default
+    try:
+        return int(value)
+    except Exception:
+        return default
+
+
+def _parse_float_env(value: str | None, *, default: float) -> float:
+    if value is None or value.strip() == "":
+        return default
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def _load_llm_config_file() -> dict[str, object]:
+    """Load optional local LLM config from `llm_config.json` (same folder as this file).
+
+    This file is intended for manual testing / local usage and should not be committed.
+    """
+
+    path = Path(__file__).resolve().parent / "llm_config.json"
+    if not path.exists():
+        return {}
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            logger.warning(
+                "llm_config.json must be a JSON object (got %s)", type(data).__name__
+            )
+            return {}
+        return data  # type: ignore[return-value]
+    except Exception as e:
+        logger.warning("Failed to load llm_config.json: %s", e)
+        return {}
+
+
+def _parse_provider(value: object | None, *, default: LLMProvider) -> LLMProvider:
+    if not isinstance(value, str):
+        return default
+    v = value.strip().lower()
+    if v in ("deepseek", "openai", "anthropic"):
+        return v  # type: ignore[return-value]
+    return default
+
+
+def get_llm_config() -> LLMConfig:
+    """Return the effective LLM configuration.
+
+    Local config file (optional):
+    - slayTheSpireLlmBot/llm_config.json (JSON object)
+
+    Environment variables (optional):
+    - STS_LLM_PROVIDER: deepseek|openai|anthropic
+    - STS_LLM_API_KEY: provider API key
+    - STS_LLM_MODEL
+    - STS_LLM_TEMPERATURE
+    - STS_LLM_MAX_TOKENS
+    - STS_LLM_BASE_URL
+    - STS_LLM_TIMEOUT_SECONDS
+
+    Compatibility:
+    - DEEPSEEK_API_KEY is accepted as a fallback for api_key.
+    """
+
+    base = LLMConfig()
+    file_cfg = _load_llm_config_file()
+
+    provider: LLMProvider = _parse_provider(
+        file_cfg.get("provider"), default=base.provider
+    )
+    provider = _parse_provider(os.getenv("STS_LLM_PROVIDER"), default=provider)
+
+    api_key = (
+        os.getenv("STS_LLM_API_KEY")
+        or os.getenv("DEEPSEEK_API_KEY")
+        or (
+            file_cfg.get("api_key")
+            if isinstance(file_cfg.get("api_key"), str)
+            else None
+        )
+        or base.api_key
+    )
+
+    model = os.getenv("STS_LLM_MODEL") or (
+        file_cfg.get("model") if isinstance(file_cfg.get("model"), str) else base.model
+    )
+    temperature = _parse_float_env(
+        os.getenv("STS_LLM_TEMPERATURE"),
+        default=_parse_float_env(
+            str(file_cfg.get("temperature")) if "temperature" in file_cfg else None,
+            default=base.temperature,
+        ),
+    )
+    max_tokens = _parse_int_env(
+        os.getenv("STS_LLM_MAX_TOKENS"),
+        default=_parse_int_env(
+            str(file_cfg.get("max_tokens")) if "max_tokens" in file_cfg else None,
+            default=base.max_tokens,
+        ),
+    )
+    base_url = os.getenv("STS_LLM_BASE_URL") or (
+        file_cfg.get("base_url")
+        if isinstance(file_cfg.get("base_url"), str)
+        else base.base_url
+    )
+    timeout_seconds = _parse_float_env(
+        os.getenv("STS_LLM_TIMEOUT_SECONDS"),
+        default=_parse_float_env(
+            (
+                str(file_cfg.get("timeout_seconds"))
+                if "timeout_seconds" in file_cfg
+                else None
+            ),
+            default=base.timeout_seconds,
+        ),
+    )
+
+    return LLMConfig(
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        base_url=base_url,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+__all__ = [
+    "BOT_LOG_DIR",
+    "COMMAND_LOG_DIR",
+    "COMMAND_LOG_FILE",
+    "LLMConfig",
+    "LLMProvider",
+    "get_llm_config",
+]
