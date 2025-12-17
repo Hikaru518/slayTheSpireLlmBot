@@ -18,7 +18,6 @@ CommunicationMod screen_type reference (as of API_REFERENCE.md):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 from typing import Any
 
@@ -113,24 +112,55 @@ def _format_potion_list(potions: list[Any]) -> str:
     return "\n".join(lines)
 
 
-@dataclass(frozen=True)
-class PromptTemplate:
-    """A hard-coded prompt template for a screen_type."""
-
-    screen_type: str
-    static_instructions: str
-    scene_instructions: str
-
-
 class PromptEngine:
-    """Prompt renderer for CommunicationMod screen types."""
+    """Prompt renderer for CommunicationMod screen types.
+    
+    Each scene type has its own dedicated render method (e.g., _render_combat, _render_map)
+    for easy maintenance and customization.
+    """
 
     def __init__(self) -> None:
-        self._templates: dict[str, PromptTemplate] = self._build_templates()
+        # Scene renderer registry: maps normalized scene_type -> render method
+        self._renderers: dict[str, Any] = {
+            "COMBAT": self._render_combat,
+            "MAP": self._render_map,
+            "SHOP_SCREEN": self._render_shop_screen,
+            "CARD_REWARD": self._render_card_reward,
+            "COMBAT_REWARD": self._render_combat_reward,
+            "EVENT": self._render_event,
+            "CHEST": self._render_chest,
+            "SHOP_ROOM": self._render_shop_room,
+            "REST": self._render_rest,
+            "BOSS_REWARD": self._render_boss_reward,
+            "GRID": self._render_grid,
+            "HAND_SELECT": self._render_hand_select,
+            "GAME_OVER": self._render_game_over,
+            "COMPLETE": self._render_complete,
+            "NONE": self._render_none,
+        }
 
-    def _build_templates(self) -> dict[str, PromptTemplate]:
-        # Static instruction block (KV-cache friendly): shared across scenes.
-        static = "\n".join(
+    def render(
+        self, scene_type: str, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render a prompt for an exact CommunicationMod screen_type string.
+
+        Args:
+            scene_type: CommunicationMod's `game_state.screen_type` (e.g. COMBAT, MAP, SHOP_SCREEN).
+            state: Full state dict from CommunicationMod (top-level JSON line).
+            knowledge: Optional knowledge payload (can be empty). If it contains a string key
+                `relevant_knowledge`, it will be used directly; otherwise we format the dict.
+        """
+        st = _norm_scene_type(scene_type)
+        renderer = self._renderers.get(st, self._render_generic)
+        return renderer(state, knowledge)
+
+    # ============================================================================
+    # Shared helper methods
+    # ============================================================================
+
+    def _get_static_instructions(self) -> str:
+        """Get the static instruction block (KV-cache friendly, shared across scenes)."""
+        return "\n".join(
             [
                 "=== STATIC INSTRUCTIONS (KV-cache friendly) ===",
                 "You are an AI assistant playing Slay the Spire.",
@@ -182,160 +212,13 @@ class PromptEngine:
             ]
         )
 
-        def t(screen_type: str, scene_instructions: str) -> PromptTemplate:
-            return PromptTemplate(
-                screen_type=screen_type,
-                static_instructions=static,
-                scene_instructions=scene_instructions.strip(),
-            )
-
-        def placeholder(screen_type: str, goal: str) -> PromptTemplate:
-            """Create a placeholder template for a known screen_type we haven't specialized yet."""
-
-            return t(
-                screen_type,
-                "\n".join(
-                    [
-                        f"Scene: {screen_type}",
-                        f"Goal: {goal}",
-                        "Use available_commands and choice_list/screen_state if present.",
-                    ]
-                ),
-            )
-
-        return {
-            "COMBAT": t(
-                "COMBAT",
-                "\n".join(
-                    [
-                        "Scene: COMBAT",
-                        "Goal: win the fight while preserving HP and resources.",
-                        "If PLAY is available, you may play a card by index/target per available command spec.",
-                        "If END is available and no better play exists, end the turn.",
-                    ]
-                ),
-            ),
-            "MAP": t(
-                "MAP",
-                "\n".join(
-                    [
-                        "Scene: MAP",
-                        "Goal: choose the next node/path.",
-                        "Use choice_list / map nodes info if present.",
-                    ]
-                ),
-            ),
-            "SHOP_SCREEN": t(
-                "SHOP_SCREEN",
-                "\n".join(
-                    [
-                        "Scene: SHOP_SCREEN",
-                        "Goal: buy strong items/cards/relics within gold constraints, or leave.",
-                        "Be mindful of potion slots and remove-card costs if present.",
-                    ]
-                ),
-            ),
-            "CARD_REWARD": t(
-                "CARD_REWARD",
-                "\n".join(
-                    [
-                        "Scene: CARD_REWARD",
-                        "Goal: choose the best card reward for the deck, or SKIP if none fits.",
-                    ]
-                ),
-            ),
-            # ---- Known CommunicationMod screen types (placeholders for v0.2) ----
-            # These entries exist so every known `screen_type` maps to an explicit scene template,
-            # even if we haven't implemented deeper scene-specific rendering logic yet.
-            "EVENT": placeholder(
-                "EVENT", "choose the best event option based on risk/reward"
-            ),
-            "CHEST": placeholder("CHEST", "open the chest and choose the best reward"),
-            "SHOP_ROOM": placeholder(
-                "SHOP_ROOM",
-                "decide how to interact with the shop room (often transitions to SHOP_SCREEN)",
-            ),
-            "REST": placeholder("REST", "choose the best campfire action"),
-            "COMBAT_REWARD": placeholder(
-                "COMBAT_REWARD",
-                "choose rewards (cards/relics/potions/gold) and proceed",
-            ),
-            "BOSS_REWARD": placeholder(
-                "BOSS_REWARD",
-                "choose the best boss relic reward (usually exactly one)",
-            ),
-            "GRID": placeholder("GRID", "select from a grid of cards/options"),
-            "HAND_SELECT": placeholder(
-                "HAND_SELECT", "select card(s) from hand as required"
-            ),
-            "GAME_OVER": placeholder("GAME_OVER", "finish/confirm and proceed"),
-            "COMPLETE": placeholder("COMPLETE", "proceed to the next state/screen"),
-            "NONE": placeholder(
-                "NONE", "wait or proceed until a real screen is available"
-            ),
-            "GENERIC": t(
-                "GENERIC",
-                "\n".join(
-                    [
-                        "Scene: GENERIC",
-                        "Goal: choose the most appropriate next command for the current screen.",
-                    ]
-                ),
-            ),
-            # UNKNOWN is a defensive fallback for missing/invalid scene_type inputs.
-            "UNKNOWN": placeholder(
-                "UNKNOWN",
-                "wait safely and rely on available_commands / next state update",
-            ),
-        }
-
-    def render(
-        self, scene_type: str, state: dict[str, Any], knowledge: dict[str, Any]
-    ) -> str:
-        """Render a prompt for an exact CommunicationMod screen_type string.
-
-        Args:
-            scene_type: CommunicationMod's `game_state.screen_type` (e.g. COMBAT, MAP, SHOP_SCREEN).
-            state: Full state dict from CommunicationMod (top-level JSON line).
-            knowledge: Optional knowledge payload (can be empty). If it contains a string key
-                `relevant_knowledge`, it will be used directly; otherwise we format the dict.
-        """
-
-        st = _norm_scene_type(scene_type)
-        tpl = self._templates.get(st) or self._templates["GENERIC"]
-
-        # --- Dynamic context (NOT cache-friendly) ---
-        state_block = self._render_state_block(st, state)
-        knowledge_block = self._render_knowledge_block(knowledge)
-
-        return (
-            "\n\n".join(
-                [
-                    tpl.static_instructions,
-                    tpl.scene_instructions,
-                    "=== DYNAMIC CONTEXT (NOT cache-friendly) ===",
-                    state_block,
-                    knowledge_block,
-                ]
-            ).strip()
-            + "\n"
-        )
-
-    def _render_state_block(self, screen_type: str, state: dict[str, Any]) -> str:
+    def _render_common_state_info(self, state: dict[str, Any]) -> str:
+        """Extract and format common state information (player, relics, potions, etc.)."""
         state = _safe_dict(state)
         game_state = _safe_dict(state.get("game_state"))
-        screen_state = _safe_dict(game_state.get("screen_state"))
 
-        available_commands = _safe_list(state.get("available_commands"))
-        choice_list = _safe_list(game_state.get("choice_list"))
-
-        header = "\n".join(
+        return "\n".join(
             [
-                f"screen_type: {screen_type}",
-                f"ready_for_command: {_safe_str(state.get('ready_for_command'))}",
-                f"in_game: {_safe_str(state.get('in_game'))}",
-                f"available_commands: {', '.join(str(x) for x in available_commands) if available_commands else 'N/A'}",
-                "",
                 "player:",
                 f"- class: {_safe_str(game_state.get('class'))}",
                 f"- hp: {_safe_str(game_state.get('current_hp'))}/{_safe_str(game_state.get('max_hp'))}",
@@ -351,45 +234,8 @@ class PromptEngine:
             ]
         )
 
-        # Scene-specific details (best-effort; missing fields are fine).
-        extra_lines: list[str] = []
-
-        if choice_list:
-            extra_lines.append("")
-            extra_lines.append("choice_list:")
-            extra_lines.extend(
-                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
-            )
-
-        # CARD_REWARD: cards live under game_state.screen_state.cards.
-        if screen_type == "CARD_REWARD":
-            cards = _safe_list(screen_state.get("cards"))
-            extra_lines.append("")
-            extra_lines.append("card_rewards:")
-            extra_lines.append(_format_card_list(cards))
-            extra_lines.append(
-                f"skip_available: {_safe_str(screen_state.get('skip_available'))}"
-            )
-
-        # MAP: some states contain a map node list (varies by mod version).
-        if screen_type == "MAP":
-            nodes = _safe_list(game_state.get("map"))
-            if nodes:
-                extra_lines.append("")
-                extra_lines.append("map_nodes (raw json):")
-                extra_lines.append(_as_json(nodes)[:4000])
-
-        # COMBAT: try to render combat_state if present (shape may vary).
-        if screen_type == "COMBAT":
-            combat_state = game_state.get("combat_state")
-            if combat_state is not None:
-                extra_lines.append("")
-                extra_lines.append("combat_state (raw json):")
-                extra_lines.append(_as_json(combat_state)[:4000])
-
-        return (header + "\n" + "\n".join(extra_lines)).strip()
-
     def _render_knowledge_block(self, knowledge: dict[str, Any]) -> str:
+        """Render the knowledge block."""
         knowledge = _safe_dict(knowledge)
         # Allow callers to pre-render knowledge as a string (e.g., from KnowledgeBase helpers).
         rk = knowledge.get("relevant_knowledge")
@@ -405,5 +251,442 @@ class PromptEngine:
             ]
         )
 
+    def _build_prompt(
+        self,
+        scene_instructions: str,
+        state: dict[str, Any],
+        knowledge: dict[str, Any],
+        extra_state_lines: list[str] | None = None,
+    ) -> str:
+        """Build a complete prompt from components.
+        
+        Args:
+            scene_instructions: Scene-specific instructions/goals.
+            state: Full state dict.
+            knowledge: Knowledge payload.
+            extra_state_lines: Additional state-specific lines to append.
+        """
+        state = _safe_dict(state)
+        game_state = _safe_dict(state.get("game_state"))
 
-__all__ = ["PromptEngine", "PromptTemplate"]
+        # Common state info
+        common_info = self._render_common_state_info(state)
+
+        # State header
+        available_commands = _safe_list(state.get("available_commands"))
+        state_header = "\n".join(
+            [
+                f"screen_type: {_safe_str(game_state.get('screen_type'))}",
+                f"ready_for_command: {_safe_str(state.get('ready_for_command'))}",
+                f"in_game: {_safe_str(state.get('in_game'))}",
+                f"available_commands: {', '.join(str(x) for x in available_commands) if available_commands else 'N/A'}",
+            ]
+        )
+
+        # Extra state lines (scene-specific)
+        extra = extra_state_lines or []
+        if extra:
+            state_block = "\n".join([state_header, "", common_info, ""] + extra)
+        else:
+            state_block = "\n".join([state_header, "", common_info])
+
+        # Knowledge block
+        knowledge_block = self._render_knowledge_block(knowledge)
+
+        # Combine all parts
+        return (
+            "\n\n".join(
+                [
+                    self._get_static_instructions(),
+                    scene_instructions,
+                    "=== DYNAMIC CONTEXT (NOT cache-friendly) ===",
+                    state_block,
+                    knowledge_block,
+                ]
+            ).strip()
+            + "\n"
+        )
+
+    # ============================================================================
+    # Scene-specific render methods
+    # ============================================================================
+
+    def _render_combat(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for COMBAT scene."""
+        game_state = _safe_dict(state.get("game_state"))
+        combat_state = game_state.get("combat_state")
+
+        scene_instructions = "\n".join(
+            [
+                "Scene: COMBAT",
+                "Goal: win the fight while preserving HP and resources.",
+                "If PLAY is available, you may play a card by index/target per available command spec.",
+                "If END is available and no better play exists, end the turn.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        if combat_state is not None:
+            extra_lines.append("combat_state (raw json):")
+            extra_lines.append(_as_json(combat_state)[:4000])
+
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("")
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_map(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for MAP scene."""
+        game_state = _safe_dict(state.get("game_state"))
+        nodes = _safe_list(game_state.get("map"))
+
+        scene_instructions = "\n".join(
+            [
+                "Scene: MAP",
+                "Goal: choose the next node/path.",
+                "Use choice_list / map nodes info if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        if nodes:
+            extra_lines.append("map_nodes (raw json):")
+            extra_lines.append(_as_json(nodes)[:4000])
+
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("")
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_shop_screen(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for SHOP_SCREEN scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: SHOP_SCREEN",
+                "Goal: buy strong items/cards/relics within gold constraints, or leave.",
+                "Be mindful of potion slots and remove-card costs if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_card_reward(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for CARD_REWARD scene."""
+        game_state = _safe_dict(state.get("game_state"))
+        screen_state = _safe_dict(game_state.get("screen_state"))
+        cards = _safe_list(screen_state.get("cards"))
+
+        scene_instructions = "\n".join(
+            [
+                "Scene: CARD_REWARD",
+                "Goal: choose the best card reward for the deck, or SKIP if none fits.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        extra_lines.append("card_rewards:")
+        extra_lines.append(_format_card_list(cards))
+        extra_lines.append(
+            f"skip_available: {_safe_str(screen_state.get('skip_available'))}"
+        )
+
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("")
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_combat_reward(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for COMBAT_REWARD scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: COMBAT_REWARD",
+                "Goal: choose rewards (cards/relics/potions/gold) and proceed.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_event(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for EVENT scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: EVENT",
+                "Goal: choose the best event option based on risk/reward.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_chest(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for CHEST scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: CHEST",
+                "Goal: open the chest and choose the best reward.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_shop_room(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for SHOP_ROOM scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: SHOP_ROOM",
+                "Goal: decide how to interact with the shop room (often transitions to SHOP_SCREEN).",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_rest(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for REST (campfire) scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: REST",
+                "Goal: choose the best campfire action.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_boss_reward(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for BOSS_REWARD scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: BOSS_REWARD",
+                "Goal: choose the best boss relic reward (usually exactly one).",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_grid(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for GRID scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: GRID",
+                "Goal: select from a grid of cards/options.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_hand_select(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for HAND_SELECT scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: HAND_SELECT",
+                "Goal: select card(s) from hand as required.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_game_over(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for GAME_OVER scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: GAME_OVER",
+                "Goal: finish/confirm and proceed.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_complete(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for COMPLETE scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: COMPLETE",
+                "Goal: proceed to the next state/screen.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_none(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
+        """Render prompt for NONE scene."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: NONE",
+                "Goal: wait or proceed until a real screen is available.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+    def _render_generic(
+        self, state: dict[str, Any], knowledge: dict[str, Any]
+    ) -> str:
+        """Render prompt for unknown/unsupported scene types (fallback)."""
+        scene_instructions = "\n".join(
+            [
+                "Scene: GENERIC",
+                "Goal: choose the most appropriate next command for the current screen.",
+                "Use available_commands and choice_list/screen_state if present.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        game_state = _safe_dict(state.get("game_state"))
+        choice_list = _safe_list(game_state.get("choice_list"))
+        if choice_list:
+            extra_lines.append("choice_list:")
+            extra_lines.extend(
+                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+            )
+
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+
+
+__all__ = ["PromptEngine"]
