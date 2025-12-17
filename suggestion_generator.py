@@ -46,6 +46,27 @@ def _command_name(command: str) -> str:
     return parts[0].strip().lower() if parts else ""
 
 
+def _infer_scene_type(game_state: dict[str, Any]) -> str:
+    """Infer the actual scene type from game_state.
+
+    When screen_type is "NONE", we check room_phase to determine the actual scene.
+    This handles the case where combat has screen_type="NONE" but room_phase="COMBAT".
+    """
+    screen_type = str(game_state.get("screen_type", "")).strip().upper()
+
+    # If screen_type is explicit and not NONE, use it.
+    if screen_type and screen_type != "NONE":
+        return screen_type
+
+    # When screen_type is NONE, infer from room_phase.
+    room_phase = str(game_state.get("room_phase", "")).strip().upper()
+    if room_phase == "COMBAT":
+        return "COMBAT"
+
+    # Fallback: return NONE if we can't infer.
+    return screen_type if screen_type else "NONE"
+
+
 class SuggestionGenerator:
     """Asynchronous LLM suggestion generator (single in-flight task)."""
 
@@ -97,6 +118,52 @@ class SuggestionGenerator:
         except Exception:
             return False
 
+    def render_prompt(self, state: dict[str, Any]) -> str | None:
+        """Synchronously render a prompt for the given state (without sending LLM request).
+
+        Returns the rendered prompt string, or None if rendering fails.
+        This is useful for displaying the prompt in the GUI before/while sending the request.
+        """
+        try:
+            game_state = _safe_dict(state.get("game_state"))
+            scene_type = _infer_scene_type(game_state)
+
+            knowledge_payload: dict[str, Any] = {}
+            if self.knowledge_base is not None:
+                entities = extract_prompt_entities(state)
+                knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                    character=(
+                        entities.get("character")
+                        if isinstance(entities.get("character"), str)
+                        else None
+                    ),
+                    cards=(
+                        entities.get("cards")
+                        if isinstance(entities.get("cards"), list)
+                        else None
+                    ),
+                    relics=(
+                        entities.get("relics")
+                        if isinstance(entities.get("relics"), list)
+                        else None
+                    ),
+                    potions=(
+                        entities.get("potions")
+                        if isinstance(entities.get("potions"), list)
+                        else None
+                    ),
+                )
+
+            prompt = self.prompt_engine.render(
+                scene_type=scene_type,
+                state=state,
+                knowledge=knowledge_payload,
+            )
+            return prompt
+        except Exception as e:
+            logger.exception("Failed to render prompt for display")
+            return None
+
     def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
         if not isinstance(state, dict):
             return False, "state is not a dict"
@@ -111,16 +178,22 @@ class SuggestionGenerator:
         if not isinstance(game_state, dict):
             return False, "missing game_state"
 
-        screen_type = game_state.get("screen_type")
-        if not isinstance(screen_type, str) or not screen_type.strip():
-            return False, "missing screen_type"
+        # Infer actual scene type (handles NONE -> COMBAT case).
+        scene_type = _infer_scene_type(game_state)
+        if not scene_type or scene_type == "NONE":
+            # Even after inference, if it's still NONE and we can't determine the scene, skip.
+            # But allow COMBAT (inferred from room_phase) to pass through.
+            if scene_type != "COMBAT":
+                return (
+                    False,
+                    f"unable to infer scene type (screen_type=NONE, room_phase={game_state.get('room_phase')})",
+                )
 
-        st = screen_type.strip().upper()
         if (
             self.supported_screen_types is not None
-            and st not in self.supported_screen_types
+            and scene_type not in self.supported_screen_types
         ):
-            return False, f"unsupported screen_type: {st}"
+            return False, f"unsupported scene_type: {scene_type}"
 
         now = time.time()
         if (
@@ -133,7 +206,7 @@ class SuggestionGenerator:
         available = _safe_list(state.get("available_commands"))
         choice_list = _safe_list(game_state.get("choice_list"))
         screen_state = _safe_dict(game_state.get("screen_state"))
-        fp = f"{st}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
+        fp = f"{scene_type}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
         if self._last_fingerprint == fp:
             return False, "duplicate state fingerprint"
 
@@ -154,7 +227,8 @@ class SuggestionGenerator:
             return None
 
         game_state = _safe_dict(state.get("game_state"))
-        screen_type = str(game_state.get("screen_type", "")).strip()
+        # Infer actual scene type (handles NONE -> COMBAT case).
+        scene_type = _infer_scene_type(game_state)
 
         with self._lock:
             # Cancel any in-flight suggestion (best-effort).
@@ -166,7 +240,7 @@ class SuggestionGenerator:
             available = _safe_list(state.get("available_commands"))
             choice_list = _safe_list(game_state.get("choice_list"))
             screen_state = _safe_dict(game_state.get("screen_state"))
-            self._last_fingerprint = f"{screen_type.strip().upper()}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
+            self._last_fingerprint = f"{scene_type}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
 
         if prev is not None and not prev.done():
             try:
@@ -175,7 +249,7 @@ class SuggestionGenerator:
                 pass
 
         fut: Future[tuple[str, str]] = self._executor.submit(
-            self._run_generation, gen_id, screen_type, state
+            self._run_generation, gen_id, scene_type, state
         )
 
         with self._lock:
@@ -184,7 +258,7 @@ class SuggestionGenerator:
         return fut
 
     def _run_generation(
-        self, gen_id: int, screen_type: str, state: dict[str, Any]
+        self, gen_id: int, scene_type: str, state: dict[str, Any]
     ) -> tuple[str, str]:
         # If a newer generation was requested, ignore this result.
         with self._lock:
@@ -219,14 +293,14 @@ class SuggestionGenerator:
                 )
 
             prompt = self.prompt_engine.render(
-                scene_type=screen_type,
+                scene_type=scene_type,
                 state=state,
                 knowledge=knowledge_payload,
             )
 
             logger.info(
-                "LLM prompt (screen_type=%s, gen_id=%s):\n%s",
-                screen_type,
+                "LLM prompt (scene_type=%s, gen_id=%s):\n%s",
+                scene_type,
                 gen_id,
                 prompt,
             )
@@ -255,8 +329,8 @@ class SuggestionGenerator:
             return "WAIT", "LLM returned empty action."
 
         logger.info(
-            "LLM suggestion result (screen_type=%s, gen_id=%s): action=%s reason=%s",
-            screen_type,
+            "LLM suggestion result (scene_type=%s, gen_id=%s): action=%s reason=%s",
+            scene_type,
             gen_id,
             action.strip(),
             reason,

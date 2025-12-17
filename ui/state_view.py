@@ -12,6 +12,7 @@ Design notes:
 from __future__ import annotations
 
 import json
+import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
@@ -291,8 +292,40 @@ class StateView(ttk.Frame):
         )
         self.notebook.add(self.command_history_view, text="Command History")
 
+        # LLM Prompt tab (v0.2 T4)
+        self._prompt_tab = ttk.Frame(self.notebook)
+        self._prompt_tab.columnconfigure(0, weight=1)
+        self._prompt_tab.rowconfigure(0, weight=1)
+
+        self._prompt_text = tk.Text(
+            self._prompt_tab,
+            wrap="word",
+            height=20,
+            undo=False,
+            font=("Consolas", 10) if sys.platform == "win32" else ("Monaco", 10),
+        )
+        self._prompt_text.grid(row=0, column=0, sticky="nsew")
+
+        self._prompt_scroll_y = ttk.Scrollbar(
+            self._prompt_tab, orient="vertical", command=self._prompt_text.yview
+        )
+        self._prompt_scroll_y.grid(row=0, column=1, sticky="ns")
+
+        self._prompt_scroll_x = ttk.Scrollbar(
+            self._prompt_tab, orient="horizontal", command=self._prompt_text.xview
+        )
+        self._prompt_scroll_x.grid(row=1, column=0, sticky="ew")
+
+        self._prompt_text.configure(
+            yscrollcommand=self._prompt_scroll_y.set,
+            xscrollcommand=self._prompt_scroll_x.set,
+        )
+
+        self.notebook.add(self._prompt_tab, text="LLM Prompt")
+
         # Initial placeholder
         self.set_state(None)
+        self.set_prompt(None)
 
     def set_state(self, state: dict[str, Any] | None) -> None:
         """Render the provided state as pretty-printed JSON."""
@@ -308,6 +341,21 @@ class StateView(ttk.Frame):
         self._json_text.delete("1.0", "end")
         self._json_text.insert("1.0", rendered)
         self._json_text.configure(state="disabled")
+
+    def set_prompt(self, prompt: str | None) -> None:
+        """Update the LLM prompt tab content."""
+        if prompt is None:
+            rendered = "<no prompt generated yet>\n"
+        else:
+            rendered = prompt
+            if not rendered.endswith("\n"):
+                rendered += "\n"
+
+        # Replace content efficiently
+        self._prompt_text.configure(state="normal")
+        self._prompt_text.delete("1.0", "end")
+        self._prompt_text.insert("1.0", rendered)
+        self._prompt_text.configure(state="disabled")
 
 
 __all__ = ["StatusBarView", "StateFieldsView", "StateView"]

@@ -7,6 +7,7 @@ Concrete UI components are added in later tasks.
 from __future__ import annotations
 
 from concurrent.futures import Future
+import logging
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
@@ -14,6 +15,9 @@ from typing import Any
 from command_history import CommandHistory
 from ui.command_input import CommandInputView
 from ui.state_view import StateFieldsView, StateView, StatusBarView
+
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(tk.Tk):
@@ -167,6 +171,15 @@ class MainWindow(tk.Tk):
             self._llm_action_label.configure(text="Suggested action: (No state)")
             self._llm_reason_label.configure(text="Reason: Waiting for game state")
             return
+
+        # Render prompt synchronously and display it in the tab
+        try:
+            prompt = self._suggestion_generator.render_prompt(self._current_state)
+            if prompt is not None:
+                self.state_view.set_prompt(prompt)
+        except Exception as e:
+            logger.exception("Failed to render prompt for display")
+            self.state_view.set_prompt(f"Error rendering prompt: {e}")
 
         # Request suggestion asynchronously
         try:
