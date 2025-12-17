@@ -39,6 +39,20 @@ def _safe_load_json(path: Path) -> Any:
         return json.load(f)
 
 
+def _render_kv(name: str, value: Any) -> str:
+    """Render a single knowledge entry as compact text."""
+
+    if value is None:
+        return f"- {name}: (no data)"
+    if isinstance(value, str):
+        return f"- {name}: {value}"
+    try:
+        rendered = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except Exception:
+        rendered = str(value)
+    return f"- {name}: {rendered}"
+
+
 @dataclass
 class KnowledgeBase:
     """In-memory knowledge base loaded from `data/` JSON files."""
@@ -174,6 +188,64 @@ class KnowledgeBase:
         if got is None or not isinstance(got, dict):
             return None
         return got
+
+    # --- Prompt helpers (v0.2 T3) ---
+
+    def build_relevant_knowledge(
+        self,
+        *,
+        character: str | None = None,
+        cards: list[str] | None = None,
+        relics: list[str] | None = None,
+        potions: list[str] | None = None,
+        max_items_per_category: int = 8,
+    ) -> dict[str, Any]:
+        """Build a compact knowledge payload for prompt filling.
+
+        Returns:
+            Dict with a single key `relevant_knowledge` (string), suitable to pass into
+            `PromptEngine.render(..., knowledge=...)`.
+        """
+
+        lines: list[str] = []
+
+        if character:
+            arch = self.query_archetype(character)
+            if arch:
+                lines.append(f"archetypes[{character}]:")
+                try:
+                    lines.append(
+                        json.dumps(
+                            arch, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                        )[:4000]
+                    )
+                except Exception:
+                    lines.append(str(arch)[:4000])
+
+        def take(xs: list[str] | None) -> list[str]:
+            if not xs:
+                return []
+            return xs[: max(0, int(max_items_per_category))]
+
+        picked_cards = take(cards)
+        if picked_cards:
+            lines.append("cards:")
+            for name in picked_cards:
+                lines.append(_render_kv(name, self.query_card(name)))
+
+        picked_relics = take(relics)
+        if picked_relics:
+            lines.append("relics:")
+            for name in picked_relics:
+                lines.append(_render_kv(name, self.query_relic(name)))
+
+        picked_potions = take(potions)
+        if picked_potions:
+            lines.append("potions:")
+            for name in picked_potions:
+                lines.append(_render_kv(name, self.query_potion(name)))
+
+        return {"relevant_knowledge": "\n".join(lines).strip() if lines else ""}
 
 
 __all__ = ["KnowledgeBase"]

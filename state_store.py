@@ -71,3 +71,100 @@ def extract_fields(state: dict[str, Any]) -> dict[StateField, Any]:
         StateField.AVAILABLE_COMMANDS: available_commands,
         StateField.ERROR: error,
     }
+
+
+def extract_prompt_entities(state: dict[str, Any]) -> dict[str, list[str] | str | None]:
+    """Extract a small set of entity names from the state for knowledge lookup.
+
+    This is intentionally best-effort and resilient to missing fields, because different
+    `screen_type` payloads contain different shapes.
+
+    Returns:
+        Dict with keys like:
+        - character: "IRONCLAD" / "THE_SILENT" ...
+        - cards: list of card names (hand, rewards, etc.)
+        - relics: list of relic names
+        - potions: list of potion names
+    """
+
+    if not isinstance(state, dict):
+        return {"character": None, "cards": [], "relics": [], "potions": []}
+
+    game_state = state.get(StateField.GAME_STATE.value)
+    if not isinstance(game_state, dict):
+        return {"character": None, "cards": [], "relics": [], "potions": []}
+
+    character = game_state.get("class")
+    character_str = character if isinstance(character, str) else None
+
+    # Cards may appear in multiple locations depending on screen_type.
+    card_names: list[str] = []
+    for key in ("hand", "deck", "discard_pile", "draw_pile"):
+        maybe = game_state.get(key)
+        if isinstance(maybe, list):
+            for c in maybe:
+                if isinstance(c, dict):
+                    n = c.get("name")
+                    if isinstance(n, str) and n.strip():
+                        card_names.append(n.strip())
+
+    screen_state = game_state.get("screen_state")
+    if isinstance(screen_state, dict):
+        # Card reward / grid / select screens often have `cards`.
+        maybe_cards = screen_state.get("cards")
+        if isinstance(maybe_cards, list):
+            for c in maybe_cards:
+                if isinstance(c, dict):
+                    n = c.get("name")
+                    if isinstance(n, str) and n.strip():
+                        card_names.append(n.strip())
+
+    relic_names: list[str] = []
+    relics = game_state.get("relics")
+    if isinstance(relics, list):
+        for r in relics:
+            if isinstance(r, dict):
+                n = r.get("name")
+                if isinstance(n, str) and n.strip():
+                    relic_names.append(n.strip())
+
+    potion_names: list[str] = []
+    potions = game_state.get("potions")
+    if isinstance(potions, list):
+        for p in potions:
+            if isinstance(p, dict):
+                # CommunicationMod represents empty potion slots with id="Potion Slot"
+                # (name is localized, e.g. "Potion Slot" / "药水栏"). We must exclude those.
+                pid = p.get("id")
+                if isinstance(pid, str) and pid.strip().lower() == "potion slot":
+                    continue
+
+                n = p.get("name")
+                if not isinstance(n, str) or not n.strip():
+                    continue
+
+                # Backward/locale compatibility fallback: some logs/states may only provide name.
+                normalized_name = n.strip().lower()
+                if normalized_name in ("potion slot", "药水栏"):
+                    continue
+
+                potion_names.append(n.strip())
+
+    # Deduplicate while preserving order.
+    def _dedup(seq: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for x in seq:
+            key = x.strip().lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(x)
+        return out
+
+    return {
+        "character": character_str,
+        "cards": _dedup(card_names),
+        "relics": _dedup(relic_names),
+        "potions": _dedup(potion_names),
+    }

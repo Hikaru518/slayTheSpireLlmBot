@@ -1,0 +1,122 @@
+"""
+Test prompt_engine module functionality (v0.2 T3)
+
+Test coverage:
+1. PromptEngine.render() keeps static instructions before dynamic context (KV-cache friendly)
+2. Scene type selection aligns with CommunicationMod screen_type strings (case-insensitive)
+3. Missing fields do not crash rendering (defaults applied)
+4. Knowledge payload fills `{relevant_knowledge}` section
+5. All known CommunicationMod screen_type values are covered by explicit templates
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any
+
+import pytest
+
+# Import module under test (from project root)
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from prompt_engine import PromptEngine
+
+
+class TestPromptEngine:
+    def test_static_before_dynamic(self) -> None:
+        """Test 1: Ensure KV-cache friendly ordering (static first, dynamic last)."""
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="COMBAT", state={}, knowledge={})
+
+        assert "=== STATIC INSTRUCTIONS" in prompt
+        assert "=== DYNAMIC CONTEXT" in prompt
+        assert prompt.index("=== STATIC INSTRUCTIONS") < prompt.index(
+            "=== DYNAMIC CONTEXT"
+        )
+
+    @pytest.mark.parametrize(
+        "scene_type,expected_scene_line",
+        [
+            ("COMBAT", "Scene: COMBAT"),
+            ("combat", "Scene: COMBAT"),
+            ("MAP", "Scene: MAP"),
+            ("map", "Scene: MAP"),
+            ("SHOP_SCREEN", "Scene: SHOP_SCREEN"),
+            ("shop_screen", "Scene: SHOP_SCREEN"),
+            ("CARD_REWARD", "Scene: CARD_REWARD"),
+            # Known CommunicationMod screen_type values (API_REFERENCE.md)
+            ("EVENT", "Scene: EVENT"),
+            ("CHEST", "Scene: CHEST"),
+            ("SHOP_ROOM", "Scene: SHOP_ROOM"),
+            ("REST", "Scene: REST"),
+            ("COMBAT_REWARD", "Scene: COMBAT_REWARD"),
+            ("BOSS_REWARD", "Scene: BOSS_REWARD"),
+            ("GRID", "Scene: GRID"),
+            ("HAND_SELECT", "Scene: HAND_SELECT"),
+            ("GAME_OVER", "Scene: GAME_OVER"),
+            ("COMPLETE", "Scene: COMPLETE"),
+            ("NONE", "Scene: NONE"),
+        ],
+    )
+    def test_scene_type_alignment(
+        self, scene_type: str, expected_scene_line: str
+    ) -> None:
+        """Test 2: Template selection follows CommunicationMod screen_type strings."""
+        engine = PromptEngine()
+        prompt = engine.render(scene_type=scene_type, state={}, knowledge={})
+        assert expected_scene_line in prompt
+
+    def test_missing_fields_safe_defaults(self) -> None:
+        """Test 3: Missing / partial state doesn't crash, renders N/A defaults."""
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="MAP", state={"game_state": {}}, knowledge={})
+        assert "available_commands: N/A" in prompt
+        assert "hp: N/A/N/A" in prompt
+
+    def test_knowledge_rendering_string(self) -> None:
+        """Test 4: `knowledge['relevant_knowledge']` string is used as-is."""
+        engine = PromptEngine()
+        knowledge = {"relevant_knowledge": "cards:\n- Strike: Deal 6 damage."}
+        prompt = engine.render(scene_type="COMBAT", state={}, knowledge=knowledge)
+        assert "relevant_knowledge:" in prompt
+        assert "Deal 6 damage" in prompt
+
+    def test_card_reward_renders_cards(self) -> None:
+        """Test 5: CARD_REWARD renders reward cards from game_state.screen_state.cards."""
+        engine = PromptEngine()
+        state: dict[str, Any] = {
+            "ready_for_command": True,
+            "in_game": True,
+            "available_commands": ["choose", "skip"],
+            "game_state": {
+                "class": "IRONCLAD",
+                "current_hp": 50,
+                "max_hp": 80,
+                "screen_type": "CARD_REWARD",
+                "screen_state": {
+                    "skip_available": True,
+                    "cards": [
+                        {
+                            "name": "Wild Strike",
+                            "cost": 1,
+                            "type": "ATTACK",
+                            "rarity": "COMMON",
+                            "upgrades": 0,
+                            "id": "Wild Strike",
+                        },
+                        {
+                            "name": "Inflame",
+                            "cost": 1,
+                            "type": "POWER",
+                            "rarity": "UNCOMMON",
+                            "upgrades": 0,
+                            "id": "Inflame",
+                        },
+                    ],
+                },
+            },
+        }
+        prompt = engine.render(scene_type="CARD_REWARD", state=state, knowledge={})
+        assert "card_rewards:" in prompt
+        assert "Wild Strike" in prompt
+        assert "Inflame" in prompt
