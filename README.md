@@ -98,4 +98,8 @@ Log outputs:
 - **GUI opens but no state updates**: you’re probably running standalone (not launched by CommunicationMod).
   - Run via ModTheSpire with CommunicationMod enabled and a correct `command=...`.
 
+## Acknowledgements
+
+- We referenced the open-source project [`AdrianNO1/SlayTheSpireAI`](https://github.com/AdrianNO1/SlayTheSpireAI) during design and implementation. Especially the game data part  for llm knowledge.
+
 

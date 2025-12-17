@@ -116,7 +116,12 @@ class StdinReaderThread(threading.Thread):
 
         JSON parsing failures are logged but do not stop the thread.
         """
-        logger.info("StdinReaderThread started")
+        # NOTE (Windows stability):
+        # We've seen rare Windows "fatal exception: 0x80000003" crashes in pytest runs
+        # originating from logging calls inside this background thread while the logging
+        # subsystem is being torn down. To minimize risk, keep thread lifecycle logs at DEBUG
+        # and avoid logging in `finally` (which can run during interpreter shutdown).
+        logger.debug("StdinReaderThread started")
 
         try:
             while self._running:
@@ -126,7 +131,7 @@ class StdinReaderThread(threading.Thread):
 
                     # Check for EOF (readline() returns empty string on EOF)
                     if not line:
-                        logger.info("EOF encountered on stdin, stopping reader thread")
+                        logger.debug("EOF encountered on stdin, stopping reader thread")
                         break
 
                     # Strip whitespace (including newline)
@@ -175,7 +180,8 @@ class StdinReaderThread(threading.Thread):
             # Fatal error that breaks the loop
             logger.error(f"Fatal error in StdinReaderThread: {e}", exc_info=True)
         finally:
-            logger.info("StdinReaderThread stopped")
+            # Avoid logging here; see note at top of run().
+            pass
 
     def _clear_queue(self) -> None:
         """

@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from config import BOT_LOG_DIR
+from knowledge_base import KnowledgeBase
 from logging_config import setup_logging
 from transport import StdinReaderThread, send_command, send_ready
 
@@ -38,6 +39,12 @@ def _has_wait(available: Any) -> bool:
 
 def run_headless() -> None:
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=None)
+
+    # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
+    try:
+        KnowledgeBase().load_all()
+    except Exception:
+        logger.exception("Knowledge base failed to load (continuing without it)")
 
     state_queue: queue.Queue[dict[str, Any]] = queue.Queue()
     reader = StdinReaderThread(state_queue)

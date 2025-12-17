@@ -1,0 +1,239 @@
+{
+    "high_defense_deck": {
+        "description": "High Defense Deck: Build and retain Block over multiple turns (often via Barricade/Entrench), then convert defense into damage with Body Slam/Juggernaut while reducing incoming damage with tools like Disarm and Weak.",
+        "key_cards": [
+            "Barricade",
+            "Entrench",
+            "Body Slam",
+            "Juggernaut",
+            "Second Wind",
+            "Feel No Pain",
+            "Flame Barrier",
+            "Disarm",
+            "True Grit",
+            "Sentinel"
+        ],
+        "priority": "Establish consistent Block generation, then retain/scale it (Barricade/Entrench) and convert it into reliable damage (Body Slam/Juggernaut) while mitigating enemy attacks.",
+        "explaination": "This strategy focuses on building up Icon Block Block over multiple turns, potentially eliminating incoming damage. Icon PlatedArmor Plated Armor is an excellent fit in this build.\nEssential cards include Body Slam, Entrench, and Barricade.\nBarricade may be substituted by Calipers Calipers, provided that you have a consistent Icon Block Block per turn.\nKeep in mind that Barricade+ costs 2 energy and won't instantly boost your damage/block, so playing it may weaken you on the turn played.\nBody Slam and Juggernaut are excellent sources of damage, which is still important to win.\nThough not an intuitive choice, Second Wind can be used to thin out extraneous Icon Block Block cards once enough Icon Block Block is built up, letting the player more reliably draw attacks and rely on Entrench to maintain their Icon Block Block and be sure to prioritize upgrading it because 2 energy cost is more reasonable for this type of build.\nAlthough, this can be mitigated with Feel No Pain because it effectively synergies with offering a passive defense build. More importantly many of Ironclad's card exhaust by themselves if not used, so it helps with deck management.\nIcon Strength Strength reduction from Disarm and Icon Weak Weak from Intimidate, Clothesline, and Uppercut can help reduce enemies' attack damage, allowing you to maintain your Icon Block Block.\nFlame Barrier is a must as it is the Ironclad's best defense as it is also a passive offense.\nHaving additional sources of energy such as Lantern Lantern, Seeing Red, Bloodletting, and Offering especially when both are upgraded. This is especially true for the later as it also let's you draw more cards to move through your deck faster.\nSentinel is excellent for this type of strategy as having a way to exhaust such as True Grit provides both energy and exhausting Sentinel will refresh 2 energy if done last.\nA source of thorns such as BronzeScales Bronze Scales work perfectly as this is the Ironclad's most steam gathering deck build to go for.\nWhile Reaper isn't much healing, it could be pivotal for surviving until the next encounter.\n"
+    },
+    "high_strength_stack": {
+        "description": "High Strength Stack: Build Strength quickly (Spot Weakness/Flex/Demon Form), then convert it into lethal damage with attacks that scale well with Strength (multi-hit and big hitters).",
+        "key_cards": [
+            "Spot Weakness",
+            "Flex",
+            "Limit Break",
+            "Demon Form",
+            "Inflame",
+            "Whirlwind",
+            "Heavy Blade",
+            "Sword Boomerang",
+            "Twin Strike",
+            "Reaper",
+            "Bash",
+            "Thunderclap"
+        ],
+        "priority": "Prioritize reliable Strength gain + Limit Break scaling, then pick Strength-scaling attacks and Vulnerable sources; add sustain (Reaper) and consistency tools (Headbutt/small deck) to replay key pieces.",
+        "explaination": "This build focuses on increasing Icon Strength Strength and multiplying its power through the choice of attacks. Attacks that hit multiple creatures, or hit multiple times scale more effectively with Icon Strength Strength.\nSpot Weakness, Flex, Limit Break, Demon Form, and Inflame are cards that offer Icon Strength Strength.\nA helpful tip with Flex, in particular, is that if you have an Icon Artifact Artifact before you use Flex, or trigger the effect of OrangePellets Orange Pellets after using Flex, you won't lose the Icon Strength Strength gained from it on the next turn. This gives Flex good synergy with sources of Icon Artifact Artifacts, such as ClockworkSouvenir Clockwork Souvenir or Panacea.\nLimit Break also allows you to benefit permanently from temporary strength effects such as Flex.\nWhirlwind/Heavy Blade, Sword Boomerang, Twin Strike, etc. are all cards that synergize well with Icon Strength Strength.\nReaper becomes a very powerful healing tool with high Icon Strength Strength, especially when paired with a MagicFlower Magic Flower.\nIcon Vulnerable Vulnerability cards such as Bash, Trip, and Thunderclap work very well with the high damaging attacks offered to you with high Icon Strength Strength.\nIf Limit Break is upgraded, you can cast it multiple times for exponential strength gain. Headbutt and a small deck size help you cast it more often. Relics and potions that grant some initial strength are very helpful in case you draw Limit Break within the first few turns.\n"
+    },
+    "searing_blow_deck": {
+        "description": "Searing Blow Deck: Commit early to repeatedly upgrading Searing Blow at every campfire, keep the deck small, and use tutors/duplication to find and multiply the upgraded payoff.",
+        "key_cards": [
+            "Searing Blow",
+            "Headbutt",
+            "Dual Wield",
+            "Double Tap",
+            "Armaments",
+            "Secret Weapon",
+            "Violence",
+            "Runic Pyramid",
+            "Warped Tongs",
+            "Necronomicon",
+            "Dolly's Mirror",
+            "Pen Nib",
+            "Paper Frog",
+            "Wing Boots"
+        ],
+        "priority": "Path for maximum campfires, upgrade Searing Blow every time, and keep the deck lean so you redraw it often; add Vulnerable and combo-finders (Headbutt/Dual Wield/Secret Weapon) to ensure you land the big hit.",
+        "explaination": "Upgrade Searing Blow every opportunity you can. Its damage increases more with each upgrade, reaching 100+ damage after ten upgrades.\nIcon Vulnerable Vulnerable is extremely good in a Searing Blow deck, as when upgraded a lot the extra damage can easily reach 40-50+\nThe deck should be kept small to cycle back to Searing Blow as often as possible.\nIf you decide to go for a Searing Blow deck, you should always take the path that gives you the most campfires\nMost must-upgrade cards become less valuable, as their upgrade is taking away from Searing Blow's power.\nYou generally only want to aim for a Searing Blow deck if you meet the following criteria:\nYou get it early in Act I (preferably before your first campfire)\nYou have a path that can take you through at least 3+ campfires in Act I\nCard synergies:\nHeadbutt let you play it an extra time each deck cycle\nDual Wield gives you additional copies if you manage to get it in the same hand as Searing Blow.\nIf you get Dual Wield in a Searing Blow deck, you should prioritize cards that help you find the combo:\nSecret Weapon+ is probably the best one in bringing Searing Blow to your hand.\nViolence is also good if your deck is small and you don't have many Attacks remaining.\nRunicPyramid Runic Pyramid will ensure that you get the combo at some point.\nAll exhaust cards can be very good at thinning your deck during combat.\nDouble Tap let your Searing Blow deal double damage\nArmaments- can continually ramp up your Searing Blow damage during combat\nRelic synergies:\nWarpedTongs Warped Tongs will continually upgrade your Searing Blow over time during combat.\nWingedGreaves Wing Boots allows you to take additional campfires that you normally won't be able to get to.\nNecronomicon Necronomicon doubles the damage of Searing Blow every time you play it.\nPenNib Pen Nib - double damage of Searing Blow but requires some planning to execute.\nPaperFrog Paper Phrog has a minor synergy but at higher Searing Blow levels the increase of damage from this relic is significant.\nDollysMirror Dolly's Mirror - if you get this after you have upgraded your Searing Blow a few times, it will effectively double the strength of the deck.\n"
+    },
+    "corruption_and_dead_branch_deck": {
+        "description": "Corruption + Dead Branch: Turn Skills into free exhausts (Corruption) that refill your hand with random cards (Dead Branch), while scaling defense/damage passively with Feel No Pain and Juggernaut.",
+        "key_cards": [
+            "Corruption",
+            "Dead Branch",
+            "Feel No Pain",
+            "Juggernaut",
+            "Barricade",
+            "Seeing Red",
+            "Fiend Fire",
+            "Second Wind",
+            "True Grit",
+            "Shrug It Off",
+            "Sentinel"
+        ],
+        "priority": "Assemble Corruption + Dead Branch, then load up on Skills/draw to churn through the deck; prioritize Feel No Pain/Juggernaut for passive scaling and use Barricade to preserve big Block between turns.",
+        "explaination": "While the focus is corruption, Feel No Pain and Juggernaut will essentially carry the entire deck ensuring passive block and damage for extreme survival.\nCorruption makes all Skills cost 0 in exchange for exhausting them upon use, but DeadBranch Dead Branch would generate a replacement for used skill. If DeadBranch Dead Branch generates another Skill, then you can use another Skill again for free.\nMost of Ironclad Skills grant high Icon Block Block, allow you to easily tank damage once you use multiple of them. If possible, use Barricade beforehand to allow Icon Block Block you've gained not to be wasted between turns.\nSome of Ironclad Skills grant Energy. Special notes goes to Seeing Red which normally cost 1 un-upgraded. With Corruption, it becomes a free 2 Energy generation. Spend Energy gained on other crucial cards on your hand, such as Power card or Attacks.\nFiend Fire can generate a lot of random cards with DeadBranch Dead Branch, which gives more chance to generate random 0-cost Skills cards\n"
+    },
+    "corruption_and_dark_embrace_deck": {
+        "description": "Corruption + Dark Embrace combo: Use Corruption to exhaust many Skills for free and Dark Embrace to draw through your deck, building massive Block (then doubling with Entrench) before finishing with one or more Body Slams.",
+        "key_cards": [
+            "Corruption",
+            "Dark Embrace",
+            "Entrench",
+            "Body Slam",
+            "Impervious",
+            "Shrug It Off",
+            "Sentinel",
+            "Offering",
+            "Burning Pact",
+            "Bloodletting",
+            "True Grit",
+            "Double Tap",
+            "Dual Wield",
+            "Secret Weapon",
+            "Barricade",
+            "Juggernaut",
+            "Feel No Pain"
+        ],
+        "priority": "Prioritize finding Corruption + Dark Embrace early, then stack draw/energy to combo in one turn; upgrade combo pieces (Corruption/Dark Embrace/Body Slam) and manage hand size while you draw the deck.",
+        "explaination": "Unlike the normal exhaustion and defense strategies above (which focus on building up power over time), your goal here is to try and make your deck almost entirely out of skills, get out Corruption and Dark Embrace together, then burn through your entire deck in one turn to raise your defense, with doubling effects from Entrench played last, finally followed by one or more Body Slams to kill the enemy in one hit.\nThe essential cards are Corruption, Dark Embrace, Entrench, and Body Slam, plus cards like Impervious, Shrug It Off, and Sentinel to build defense before you double it with Entrench. Provided you keep your deck overwhelmingly tilted towards skills and fill it with lots of card draw, you should only need to draw Corruption and Dark Embrace before you start comboing off; the rest of the combo will be found as you draw your deck. Multiple copies of Entrench or Body Slam (or things that duplicate them) are still extremely valuable; you also want to upgrade Corruption, Dark Embrace, and Body Slam to reduce the cost of the combo so you can deploy it faster.\nIt's also important to have cards that let you dig for your combo, such as Shrug It Off, Burning Pact, and Offering. Beyond just letting you dig for your combo, these let you draw past attack cards when comboing off.\nHitting your hand maximum is a serious problem, especially if you obtain multiple copies of Dark Embrace or large numbers of card-drawing skill cards. Bloodletting can help you play other cards to get them out of your hand and can provide the energy you need to play Corruption and Dark Embrace as soon as possible. Burning Pact allows you to get unwanted cards out of your hands while drawing a large amount. Once the combo is deployed, Sentinel will both provide additional Icon Block Block and a large amount of free energy to play out the rest of your hand. True Grit can be used to avoid cards getting clogged in your hand, but it's extremely important to upgrade it to avoid the risk of having it hit your combo pieces. Offering both draws you cards and gives you energy to play your non-skills.\nDouble Tap and Dual Wield can amplify the final blow by doubling your Body Slam, while Secret Weapon can dig for your Body Slam. Do not upgrade your Secret Weapon, since you want it to be exhausted so Dark Embrace will let you draw a card off it.\nPowers that provide persistent benefits to your defense or exhaustion intended to help you over multiple turns or which give you minor benefits for exhausts and Icon Block blocks are somewhat less useful to you, since your goal is to combo off in a single turn for overwhelming damage rather than slowly accumulating benefits; but they're still worth collecting, since they give you a backup strategy in case you can't get all your combo pieces or something else goes wrong. Barricade is particularly useful because it allows you to, if necessary, split your combo over multiple turns, or to accumulate Icon Block Block slowly before you finally get everything you need to go off.\nAn alternative but similar strategy is to use Juggernaut, Corruption, and Feel No Pain. Each defensive skill played is worth an additional 10-14 damage. Iron Waves are good fallbacks.\nRemovals should focus on getting rid of your Strikes rather than your Defends; while your Defends aren't as good as your other Icon Block Block cards, they can still be cycled through for free once you have Corruption and Dark Embrace out.\n"
+    },
+    "perfected_strike_deck": {
+        "description": "Perfected Strike Deck: Stack Strike-tagged cards to scale Perfected Strike, then add heavy draw and in-combat upgrades to handle a bulky deck and push consistent damage.",
+        "key_cards": [
+            "Perfected Strike",
+            "Strike",
+            "Pommel Strike",
+            "Twin Strike",
+            "Wild Strike",
+            "Swift Strike",
+            "Strike Dummy",
+            "Battle Trance",
+            "Shrug It Off",
+            "Warcry",
+            "Offering",
+            "Apotheosis",
+            "Armaments",
+            "Warped Tongs",
+            "Fire Breathing",
+            "Dual Wield",
+            "Seeing Red",
+            "Lantern",
+            "Mark of Pain",
+            "True Grit",
+            "Second Wind",
+            "Necronomicon",
+            "Prayer Wheel"
+        ],
+        "priority": "Prioritize Perfected Strike and enough Strike-tagged support, then add lots of draw/energy to cycle a large deck; pick defensive relic support and include exhaust tools to manage Wounds/status from strike cards.",
+        "explaination": "Perfected Strike+ strike cards (Strike, Pommel Strike, Twin Strike, Wild Strike, Swift Strike).\nStrikeDummy Strike Dummy will add to the overall damage making it a must have.\nYour deck will become very heavy, lots of draw like Battle Trance, Shrug It Off, Warcry, and especially Offering will be important, as will in-battle upgrade effects like Apotheosis, Armaments+, and WarpedTongs Warped Tongs.\nHaving at least two copies of Fire Breathing especially when upgraded will take advantage of the wounds from wild strike.\nYou will also need to be on the lookout for strong defensive Relics, such as: SelfFormingClay Self-Forming Clay, Orichalcum Orichalcum, Anchor Anchor, Horn cleat Horn Cleat, or Captain wheel Captain's Wheel.\nNecronomicon Necronomicon synergizes very well with Perfected Strike+.\nPrayerWheel Prayer Wheel works very well with this deck as it gives you twice as many occasions to add Strike cards.\nDual Wield increases the power of the deck a lot more than usual, increasing the damage of each Perfected Strike by up to 6, and increasing the amount to be drawn.\nAn extra energy such as Seeing Red or Lantern Lantern is particularly important to be able to play multiple copies if desired.\nOnly take MarkofPain Mark of Pain if you have a Fire Breathing beforehand.\nA few exhaust cards such as True Grit+ and Second Wind will help mitigate wounds and provide defense.\n"
+    },
+    "status_evolution_deck": {
+        "description": "Status + Evolve: Take strong cards that add Status (Wounds/Dazed/Burn) and use Evolve (plus exhaust tools) to turn the drawback into draw, then finish with payoffs like Fire Breathing or big Fiend Fire turns.",
+        "key_cards": [
+            "Evolve",
+            "Wild Strike",
+            "Power Through",
+            "Reckless Charge",
+            "Immolate",
+            "True Grit",
+            "Sever Soul",
+            "Second Wind",
+            "Fiend Fire",
+            "Shrug It Off",
+            "Feel No Pain",
+            "Fire Breathing",
+            "Mark of Pain",
+            "Medical Kit",
+            "Battle Trance",
+            "Pommel Strike"
+        ],
+        "priority": "Get Evolve online early (upgrade Evolve/True Grit), then add status-generators plus exhaust control; choose a payoff plan (Fire Breathing AoE or Fiend Fire bursts) and add draw to assemble pieces consistently.",
+        "explaination": "Uses powerful cards with drawbacks that inflict Status cards, such as Wild Strike, Power Through, Reckless Charge and Immolate, with Evolve to negate the loss of draws.\nExhaust cards like True Grit, Sever Soul, Second Wind, and Fiend Fire can keep you from becoming overwhelmed in long term fights. Shrug It Off can give Icon Block Block even with Dazed from Reckless Charge. Feel No Pain also pairs well with cards that create Dazed, effectively granting you 3-4 block per Dazed card in hand at the end of your turn.\nTrue Grit and Evolve are your high-priority targets for upgrades, as True Grit+ lets you decide which card to Exhaust, and Evolve+ increases your draws instead of replacing them, greatly speeding up your deck.\nMarkofPain Mark of Pain effectively loses its downside.\nWith an upgraded Evolve, a 9 card Fiend Fire happens easily.\nTop it off with Fire Breathing for a nice passive AoE damage. A normal draw full of Status can easily turns into 30-50 damage to ALL enemies. With multiple copies this can easily be your main source of damage.\nOnly run multiple copies of Fire Breathing if you're quickly and consistently getting out Evolve, or you'll only slow your deck down.\nThis build mitigates the power of most Status inflicting enemies, and synergizes well with many other deck types.\nMedicalKit Medical Kit greatly improves your ability to manage your Status cards, improving your performance in long-term fights. It also negates the self-damage from Immolate.\nCard draw like Battle Trance and Pommel Strike+ is important for digging through your deck and getting Evolve set up as soon as possible.\n"
+    },
+    "masochist_deck": {
+        "description": "Masochist (Rupture) Deck: Use self-damage cards to trigger Rupture for scaling Strength, then convert the scaling into fast kills while managing the extra HP loss with block and Reaper healing.",
+        "key_cards": [
+            "Rupture",
+            "Brutality",
+            "Combust",
+            "Hemokinesis",
+            "Offering",
+            "Bloodletting",
+            "Limit Break",
+            "Reaper",
+            "Blood for Blood",
+            "Blue Candle",
+            "Necronomicon",
+            "J.A.X.",
+            "Runic Cube",
+            "Pain"
+        ],
+        "priority": "Get Rupture early and add multiple reliable self-damage triggers, then take Strength payoffs (Limit Break/Strength-scaling attacks) and sustain (Reaper/block) so you can end fights before the HP cost overwhelms you.",
+        "explaination": "Utilizes Rupture and cards that deal damage to you, aiming to finish fights quickly.\nEach use of Rupture increases Icon Strength Strength gained per trigger. You may stack it 2 or 3 times to quicken your Icon Strength Strength growth.\nAfter applying Rupture, use Brutality or Combust. Their health cost per turn means you would gain 1 Icon Strength Strength every turn.\nUnless you want additional card draw or AoE damage, you would not need more than 1 copy of these two, as stacking them increases health loss but not Rupture's Icon Strength Strength gain.\nIcon Strength Strength gain from Rupture is consistent if built for, but it can be slow. Limit Break+ can help multiplying your Icon Strength Strength to finish fights before you lose too much health.\nHemokinesis, Offering, and Bloodletting are the other cards that self harm.\nTheBlueCandle Blue Candle allows you to hurt yourself by exhausting curse cards.\nReaper benefits from the Icon Strength Strength gain and provides some much needed healing.\nNecronomicon Necronomicon can double the healing provided.\nJ.A.X. is a chance encounter, but grants you both health loss to trigger Rupture while also grants you Icon Strength Strength on its own.\nAny cards that benefit from Icon Strength Strength gain are good here.\nDraw to get your combo together is very helpful. Make sure to get some Icon Block defense to keep outside damage taken low.\nBlood for Blood does significant damage and will quickly become cheap or free with Brutality or Combust. Having a solid 0-cost attack lets you take advantage of the extra cards drawn from Brutality, and can tide you over if you don't find Rupture early on (or draw it early in the fight).\nThe Pain Curse card can enable easy Rupture scaling. If you obtain a Pain in the early game, perhaps even as part of Neow's blessing, it may be worth building towards a Masochist deck. This can be further empowered with RunicCube Runic Cube, allowing you to cycle through more cards than usual whenever Pain is in your hand."
+    },
+    "fiend_fire_deck": {
+        "description": "Fiend Fire Deck: Build a big hand with draw/energy, then convert hand size (and Strength scaling) into a huge Fiend Fire burst to finish key enemies quickly.",
+        "key_cards": [
+            "Fiend Fire",
+            "Battle Trance",
+            "Offering",
+            "Pommel Strike",
+            "Burning Pact",
+            "Dark Embrace",
+            "Corruption",
+            "Runic Pyramid",
+            "Limit Break",
+            "Inflame",
+            "Spot Weakness"
+        ],
+        "priority": "Prioritize card draw and energy to reliably assemble a large hand, then play Fiend Fire as the finisher; add Strength scaling if available and use Runic Pyramid to hold combo pieces until the burst turn.",
+        "explaination": "Gather a lot of cards, especially cards with card draw and energy like Battle Trance.\nWith a lot of cards in your hand use Fiend Fire to deal high damage to target. \nFiend Fire scales very well with Icon Strength Strength.\nRunicPyramid Runic Pyramid can help you gather a large number of cards.\n"
+    },
+    "dropkick_infinite_deck": {
+        "description": "Dropkick Infinite Deck: Keep the deck tiny and maintain Vulnerable so Dropkick can chain draw + energy, enabling repeated Dropkick plays (sometimes effectively infinite).",
+        "key_cards": [
+            "Dropkick",
+            "Bash",
+            "Uppercut",
+            "Thunderclap",
+            "Dual Wield",
+            "Offering",
+            "Battle Trance",
+            "Shrug It Off"
+        ],
+        "priority": "Aggressively remove non-essential cards to keep the deck small, ensure consistent Vulnerable application, then add duplication/draw (Dual Wield/Offering) to make the Dropkick chain reliable.",
+        "explaination": "Get Dropkick and remove as many other cards as possible. Once you have 2 Dropkicks or 1 Dropkick + Dual Wield, you can play Bash + lnfinite Dropkick. Upgraded Offering is very useful in this build because it can draw 5 cards, which means that you can infinite kicks with a 10 card deck.\nThis is an easy to assemble but strong build. It can be done with restarting short games to get Dropkick early.\n"
+    },
+    "snecko_eye_deck": {
+        "description": "Snecko Eye Deck: After picking up Snecko Eye early, lean into high-cost, high-impact cards and use Dual Wield to exploit discounted rolls for explosive turns.",
+        "key_cards": [
+            "Snecko Eye",
+            "Bludgeon",
+            "Carnage",
+            "Immolate",
+            "Dual Wield",
+            "Sever Soul",
+            "Fiend Fire",
+            "Flame Barrier",
+            "Perfected Strike"
+        ],
+        "priority": "Once Snecko Eye is acquired, prioritize expensive payoff cards and duplication (Dual Wield) to capitalize on random cost reductions; keep enough defense (e.g., Flame Barrier) to survive variance and avoid bloating with low-impact cheap cards.",
+        "explaination": "If you manage to get SneckoEye Snecko Eye during first Boss fight, you can go for cards with high energy costs as main damage dealer: Bludgeon, Carnage and Immolate are the best, while Sever Soul and Fiend Fire can help with clutter.\nDual Wield is what makes this build shine: getting two zero cost Bludgeons is usually enough to finish a fight.\nDefensively it's possible to focus exclusively on Flame Barrier.\nGoing for Perfected Strike build is a sound strategy prior to getting SneckoEye Snecko Eye, since Boss rewards are rather random.\n"
+    },
+    "rampage_deck": {
+        "description": "Rampage Deck: Keep the deck small and repeatedly replay a single upgraded Rampage, using draw/defense to survive while Rampage scaling becomes your main damage plan.",
+        "key_cards": [
+            "Rampage",
+            "Headbutt",
+            "Double Tap",
+            "Shrug It Off",
+            "Battle Trance",
+            "Warcry",
+            "Bash",
+            "Uppercut"
+        ],
+        "priority": "Prioritize a small, consistent deck with enough draw + block to cycle quickly; use Headbutt to find Rampage more often and Double Tap to accelerate scaling, while avoiding Status-heavy cards that clog the redraw loop.",
+        "explaination": "Keep the deck small with cards to support your Rampage, preferably upgraded one, and use it repeatedly.\nA balance between draw power like Battle Trance, Warcry, etc. and defense is good as Rampage can scale up quickly as main damage source with appropriate support cards, Shrug It Off is a great card as it provide both.\nBest support card for Rampage is Double Tap, which ram up the power twice, and Headbutt can allow you to search for Rampage to be used more frequently.\nIf possible, Icon Vulnerable Vulnerable relics and cards can be devastating for enemies if combined with a well scaled Rampage.\nAvoid cards that give Status like Wild Strike, Reckless Charge, or Immolate. It can make Rampage become inaccessible or less likely to be drawn later in fight, which defeat the purpose of the card. Only take them if you have Evolve+, and even then just reckless charge unless you have MedicalKit Medical Kit or Second Wind to prevent situations where your hand is full of status cards.\nDo not use Havoc unless you have FrozenEye Frozen Eye.\nUnlike in a Claw deck, only 1 Rampage should be taken.\n"
+    }
+}

@@ -15,6 +15,7 @@ from typing import Any
 
 from command_history import CommandHistory
 from config import BOT_LOG_DIR
+from knowledge_base import KnowledgeBase
 from logging_config import setup_logging
 from state_fields import StateField
 from state_store import extract_fields, update_state
@@ -32,6 +33,12 @@ def run_gui() -> None:
 
     # Configure logging: stderr + file + GUI queue.
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=log_queue)
+
+    # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
+    try:
+        KnowledgeBase().load_all()
+    except Exception:
+        logger.exception("Knowledge base failed to load (continuing without it)")
 
     # Queue for parsed state dicts (produced by stdin thread, consumed by Tk thread).
     state_queue: queue.Queue[dict[str, Any]] = queue.Queue()
