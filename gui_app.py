@@ -25,6 +25,7 @@ from state_fields import StateField
 from state_store import extract_fields, update_state
 from transport import StdinReaderThread, send_ready
 from ui.main_window import MainWindow
+from ui.config_dialog import ConfigDialog
 from ui.types import ConnectionStatus, HandshakeStatus, StatusBarData
 
 
@@ -56,26 +57,64 @@ def run_gui() -> None:
 
     # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
     suggestion_generator: SuggestionGenerator | None = None
-    try:
-        llm_cfg = get_llm_config()
-        if llm_cfg.api_key:
-            client = create_llm_client(llm_cfg)
-            suggestion_generator = SuggestionGenerator(
-                prompt_engine=PromptEngine(),
-                llm_client=client,
-                knowledge_base=kb,
-                min_interval_seconds=1.0,
+
+    def rebuild_suggestion_generator() -> None:
+        """(Re)create suggestion generator from current config and wire it into the window."""
+        nonlocal suggestion_generator
+        try:
+            # Shutdown old generator (best-effort).
+            if suggestion_generator is not None:
+                try:
+                    suggestion_generator.shutdown()
+                except Exception:
+                    logger.exception("Failed to shutdown old suggestion generator")
+                suggestion_generator = None
+
+            llm_cfg = get_llm_config()
+            if llm_cfg.api_key:
+                client = create_llm_client(llm_cfg)
+                suggestion_generator = SuggestionGenerator(
+                    prompt_engine=PromptEngine(),
+                    llm_client=client,
+                    knowledge_base=kb,
+                    min_interval_seconds=1.0,
+                )
+                window.set_suggestion_generator(suggestion_generator)
+                logger.info("LLM suggestion generator enabled (manual trigger via Refresh).")
+            else:
+                window.set_suggestion_generator(None)
+                logger.info("LLM suggestion generator disabled (no API key).")
+        except Exception:
+            window.set_suggestion_generator(None)
+            logger.exception(
+                "Failed to initialize LLM suggestion generator (continuing without it)"
             )
-            window.set_suggestion_generator(suggestion_generator)
-            logger.info(
-                "LLM suggestion generator enabled (manual trigger via Query LLM button)."
-            )
-        else:
-            logger.info("LLM suggestion generator disabled (no API key).")
-    except Exception:
-        logger.exception(
-            "Failed to initialize LLM suggestion generator (continuing without it)"
-        )
+
+    rebuild_suggestion_generator()
+
+    # Configure dialog integration (v0.2 T7)
+    config_dialog: ConfigDialog | None = None
+
+    def open_config_dialog() -> None:
+        nonlocal config_dialog
+        try:
+            if config_dialog is not None and config_dialog.winfo_exists():
+                try:
+                    config_dialog.lift()
+                    config_dialog.focus_force()
+                except Exception:
+                    pass
+                return
+        except Exception:
+            config_dialog = None
+
+        def on_saved(_cfg: Any) -> None:
+            # Re-read config and rebuild generator (avoid trusting UI-only state).
+            rebuild_suggestion_generator()
+
+        config_dialog = ConfigDialog(window, on_saved=on_saved)
+
+    window.set_llm_configure_callback(open_config_dialog)
 
     # Start stdin reader thread (background).
     reader = StdinReaderThread(state_queue)

@@ -14,6 +14,7 @@ from typing import Any
 
 from command_history import CommandHistory
 from ui.command_input import CommandInputView
+from ui.llm_panel import LLMPanel, LLMPanelState
 from ui.state_view import StateFieldsView, StateView, StatusBarView
 
 
@@ -79,43 +80,35 @@ class MainWindow(tk.Tk):
         self.bottom_frame.grid(row=2, column=0, sticky="nsew")
         self.bottom_frame.columnconfigure(0, weight=1)
 
-        # Bottom LLM suggestion placeholder (T12)
-        self.llm_suggestion_frame = ttk.LabelFrame(
+        # Bottom LLM suggestion panel (v0.2 T6)
+        self.llm_panel = ttk.LabelFrame(
             self.bottom_frame, text="LLM Suggestion", padding=(6, 4)
         )
-        self.llm_suggestion_frame.grid(
-            row=0, column=0, sticky="ew", padx=6, pady=(6, 3)
-        )
-        self.llm_suggestion_frame.columnconfigure(0, weight=1)
+        self.llm_panel.grid(row=0, column=0, sticky="ew", padx=6, pady=(6, 3))
+        self.llm_panel.columnconfigure(0, weight=1)
 
-        # Query button row
-        self._llm_query_button = ttk.Button(
-            self.llm_suggestion_frame,
-            text="Query LLM",
-            command=self._on_query_llm_clicked,
+        self._llm_panel = LLMPanel(
+            self.llm_panel,
+            on_use=self._on_use_suggestion_clicked,
+            on_refresh=self._on_refresh_suggestion_clicked,
+            on_configure=self._on_configure_llm_clicked,
         )
-        self._llm_query_button.grid(row=0, column=0, sticky="w", pady=(0, 4))
-
-        self._llm_action_label = ttk.Label(
-            self.llm_suggestion_frame, text="Suggested action: (TBD)"
-        )
-        self._llm_action_label.grid(row=1, column=0, sticky="w")
-
-        self._llm_reason_label = ttk.Label(
-            self.llm_suggestion_frame, text="Reason: (TBD)"
-        )
-        self._llm_reason_label.grid(row=2, column=0, sticky="w")
+        self._llm_panel.grid(row=0, column=0, sticky="ew")
 
         # Internal state for suggestion generation (set by gui_app.py)
         self._suggestion_generator = None
         self._current_state: dict[str, Any] | None = None
-        self._suggestion_future = None
+        self._suggestion_future: Future[tuple[str, str]] | None = None
+        self._last_suggested_action: str = ""
+        self._llm_configure_callback: Any = None
 
         # Bottom command input
         self.command_input_frame = ttk.LabelFrame(
             self.bottom_frame, text="Command Input", padding=(6, 6)
         )
-        self.command_input_frame.grid(row=1, column=0, sticky="ew", padx=6, pady=(3, 6))
+        self.command_input_frame.grid(
+            row=1, column=0, sticky="ew", padx=6, pady=(3, 6)
+        )
         self.command_input_frame.columnconfigure(0, weight=1)
 
         self.command_input = CommandInputView(
@@ -124,6 +117,11 @@ class MainWindow(tk.Tk):
             on_history_updated=self._on_history_updated,
         )
         self.command_input.grid(row=0, column=0, sticky="ew")
+
+        # Bind u/r/c hotkeys globally; ignore while typing in Command Input Entry.
+        # NOTE: Must run after `self.command_input` is created (Tk's __getattr__ would otherwise
+        # forward missing attribute lookups into tkapp and crash).
+        self._llm_panel.bind_hotkeys(self, ignore_if_focus_is=self.command_input.entry_widget)
 
         # Default sash position (make left pane wider initially).
         # Needs to run after geometry is initialized.
@@ -153,23 +151,67 @@ class MainWindow(tk.Tk):
     def set_suggestion_generator(self, generator: Any) -> None:
         """Set the suggestion generator instance (called by gui_app.py)."""
         self._suggestion_generator = generator
+        if generator is None:
+            self._llm_panel.apply_state(
+                LLMPanelState(
+                    action=self._last_suggested_action,
+                    reason="",
+                    status_text="LLM: not configured",
+                    status_kind="disabled",
+                    can_use=bool(self._last_suggested_action),
+                    can_refresh=False,
+                    can_configure=True,
+                )
+            )
+        else:
+            self._llm_panel.set_status(
+                status_text="LLM: ready",
+                status_kind="ok",
+                can_refresh=True,
+                can_use=bool(self._last_suggested_action),
+            )
 
     def set_current_state(self, state: dict[str, Any] | None) -> None:
         """Update the current state (called by gui_app.py on state updates)."""
         self._current_state = state
-
-    def _on_query_llm_clicked(self) -> None:
-        """Handle Query LLM button click."""
-        if self._suggestion_generator is None:
-            self._llm_action_label.configure(
-                text="Suggested action: (LLM not available)"
+        if state is None:
+            self._llm_panel.set_status(
+                status_text="LLM: waiting for state",
+                status_kind="idle",
+                can_refresh=False,
+                can_use=bool(self._last_suggested_action),
             )
-            self._llm_reason_label.configure(text="Reason: No API key configured")
+        else:
+            # If LLM is configured, refresh becomes available once we have state.
+            self._llm_panel.set_status(
+                status_text="LLM: ready",
+                status_kind="ok" if self._suggestion_generator is not None else "disabled",
+                can_refresh=self._suggestion_generator is not None,
+                can_use=bool(self._last_suggested_action),
+            )
+
+    def set_llm_configure_callback(self, callback: Any) -> None:
+        """Set callback invoked when user clicks Configure LLM..."""
+        self._llm_configure_callback = callback
+
+    def _on_refresh_suggestion_clicked(self) -> None:
+        """Handle Refresh Suggestion button click."""
+        if self._suggestion_generator is None:
+            self._llm_panel.set_status(
+                status_text="LLM: not configured",
+                status_kind="disabled",
+                can_refresh=False,
+                can_use=bool(self._last_suggested_action),
+            )
             return
 
         if self._current_state is None:
-            self._llm_action_label.configure(text="Suggested action: (No state)")
-            self._llm_reason_label.configure(text="Reason: Waiting for game state")
+            self._llm_panel.set_status(
+                status_text="LLM: waiting for state",
+                status_kind="idle",
+                can_refresh=False,
+                can_use=bool(self._last_suggested_action),
+            )
             return
 
         # Render prompt synchronously and display it in the tab
@@ -186,18 +228,28 @@ class MainWindow(tk.Tk):
             maybe = self._suggestion_generator.request_suggestion(self._current_state)
             if maybe is not None:
                 self._suggestion_future = maybe
-                self._llm_action_label.configure(text="Suggested action: (Querying...)")
-                self._llm_reason_label.configure(
-                    text="Reason: Waiting for LLM response"
+                self._llm_panel.set_status(
+                    status_text="LLM: generating...",
+                    status_kind="loading",
+                    can_refresh=False,
+                    can_use=False,
                 )
             else:
-                self._llm_action_label.configure(text="Suggested action: (Skipped)")
-                self._llm_reason_label.configure(
-                    text="Reason: Trigger conditions not met"
+                self._llm_panel.set_status(
+                    status_text="LLM: skipped",
+                    status_kind="idle",
+                    can_refresh=True,
+                    can_use=bool(self._last_suggested_action),
+                    reason="Trigger conditions not met.",
                 )
         except Exception as e:
-            self._llm_action_label.configure(text="Suggested action: (Error)")
-            self._llm_reason_label.configure(text=f"Reason: {e}")
+            self._llm_panel.set_status(
+                status_text="LLM: error",
+                status_kind="error",
+                can_refresh=True,
+                can_use=bool(self._last_suggested_action),
+                reason=str(e),
+            )
 
     def poll_suggestion_future(self) -> None:
         """Check if suggestion future is done and update UI (called periodically)."""
@@ -207,16 +259,52 @@ class MainWindow(tk.Tk):
                     action, reason = self._suggestion_future.result(timeout=0)
                     self.update_llm_suggestion(action, reason)
                 except Exception as e:
-                    self._llm_action_label.configure(text="Suggested action: (Error)")
-                    self._llm_reason_label.configure(text=f"Reason: {e}")
+                    self._llm_panel.set_status(
+                        status_text="LLM: error",
+                        status_kind="error",
+                        can_refresh=True,
+                        can_use=bool(self._last_suggested_action),
+                        reason=str(e),
+                    )
                 finally:
                     self._suggestion_future = None
+                    # Re-enable refresh if configured + has state.
+                    can_refresh = self._suggestion_generator is not None and self._current_state is not None
+                    self._llm_panel.set_status(
+                        status_text="LLM: ready"
+                        if self._suggestion_generator is not None
+                        else "LLM: not configured",
+                        status_kind="ok"
+                        if self._suggestion_generator is not None
+                        else "disabled",
+                        can_refresh=can_refresh,
+                        can_use=bool(self._last_suggested_action),
+                    )
 
     def update_llm_suggestion(self, action: str, reason: str) -> None:
         """Update the LLM suggestion placeholder (call on the Tk main thread)."""
+        self._last_suggested_action = (action or "").strip()
+        self._llm_panel.update_suggestion(action, reason)
 
-        self._llm_action_label.configure(text=f"Suggested action: {action}")
-        self._llm_reason_label.configure(text=f"Reason: {reason}")
+    def _on_use_suggestion_clicked(self) -> None:
+        """Send the last suggested action via protocol transport."""
+        action = (self._last_suggested_action or "").strip()
+        if not action:
+            return
+        try:
+            # Reuse command input's history + file logging path.
+            self.command_input.send_command_text(action)
+        except Exception:
+            logger.exception("Failed to send suggested action")
+
+    def _on_configure_llm_clicked(self) -> None:
+        cb = self._llm_configure_callback
+        if cb is None:
+            return
+        try:
+            cb()
+        except Exception:
+            logger.exception("Failed to open LLM config dialog")
 
 
 __all__ = ["MainWindow"]
