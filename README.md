@@ -1,9 +1,23 @@
-# Slay the Spire LLM Bot (v0.2)
+# Slay the Spire LLM Bot
 
 This repo contains the **Python GUI client** that talks to the Slay the Spire mod **CommunicationMod** over a simple stdin/stdout protocol.
 
 - **CommunicationMod (Java mod)**: launches this process, sends JSON game state to stdin, and reads commands from stdout.
 - **This project (Python)**: shows a GUI, reads JSON state from stdin in a background thread, and writes commands to stdout.
+
+## Project Status
+
+Our ultimate goal is to build a bot that can beat Slay the Spire using an LLM on high difficulty levels.
+
+This project is currently working in progress.
+
+Current status:
+1. You can start the bot, connect it to the game, and view the AI suggestion.
+2. You can send the AI suggestion to the game, or type your own command.
+
+Next iteration goals:
+- Collect game data from web and update the knowledge base. So the bot has more game knowledge.
+- Refine the prompt using game knowledge.
 
 ## Requirements
 
