@@ -1,6 +1,6 @@
 """knowledge_base.py (v0.2)
 
-Loads and serves static Slay the Spire domain knowledge from JSON files under `data/`.
+Loads and serves static Slay the Spire domain knowledge from JSON files under `game_knowledge/`.
 
 Design goals (v0.2 T1):
 - Load all JSON files at startup (non-fatal per-file errors).
@@ -21,6 +21,8 @@ from typing import Any
 
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_KNOWLEDGE_DIR: Path = Path("game_knowledge")
 
 
 def _norm_key(name: str) -> str:
@@ -47,7 +49,9 @@ def _render_kv(name: str, value: Any) -> str:
     if isinstance(value, str):
         return f"- {name}: {value}"
     try:
-        rendered = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        rendered = json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
     except Exception:
         rendered = str(value)
     return f"- {name}: {rendered}"
@@ -55,9 +59,9 @@ def _render_kv(name: str, value: Any) -> str:
 
 @dataclass
 class KnowledgeBase:
-    """In-memory knowledge base loaded from `data/` JSON files."""
+    """In-memory knowledge base loaded from `game_knowledge/` JSON files."""
 
-    data_dir: Path = Path("data")
+    data_dir: Path = DEFAULT_KNOWLEDGE_DIR
 
     # Core knowledge maps (name -> description or structured value).
     cards: dict[str, Any] = field(default_factory=dict)
@@ -134,7 +138,12 @@ class KnowledgeBase:
                 logger.warning("Failed to load %s: %s", rel, e)
 
         # Warn on missing key files (helps manual acceptance testing).
-        for required in ("cardlist.json", "reliclist.json", "powerlist.json", "potionlist.json"):
+        for required in (
+            "cardlist.json",
+            "reliclist.json",
+            "powerlist.json",
+            "potionlist.json",
+        ):
             if not (self.data_dir / required).exists():
                 logger.warning("Knowledge base missing expected file: %s", required)
 
@@ -150,7 +159,9 @@ class KnowledgeBase:
     def _load_flat_map_into(self, target: dict[str, Any], path: Path) -> None:
         data = _safe_load_json(path)
         if not isinstance(data, dict):
-            raise TypeError(f"Expected JSON object at {path}, got {type(data).__name__}")
+            raise TypeError(
+                f"Expected JSON object at {path}, got {type(data).__name__}"
+            )
 
         for k, v in data.items():
             if not isinstance(k, str):
@@ -161,7 +172,9 @@ class KnowledgeBase:
     def _load_archetype_file(self, path: Path) -> None:
         data = _safe_load_json(path)
         if not isinstance(data, dict):
-            raise TypeError(f"Expected JSON object at {path}, got {type(data).__name__}")
+            raise TypeError(
+                f"Expected JSON object at {path}, got {type(data).__name__}"
+            )
 
         # Store under stem (e.g. archetypes/ironclad.json -> "ironclad")
         file_key = _norm_key(path.stem)
@@ -216,7 +229,10 @@ class KnowledgeBase:
                 try:
                     lines.append(
                         json.dumps(
-                            arch, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                            arch,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
                         )[:4000]
                     )
                 except Exception:
@@ -249,5 +265,3 @@ class KnowledgeBase:
 
 
 __all__ = ["KnowledgeBase"]
-
-
