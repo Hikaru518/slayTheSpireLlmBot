@@ -1,4 +1,4 @@
-# Slay the Spire LLM Bot (v0.1)
+# Slay the Spire LLM Bot (v0.2)
 
 This repo contains the **Python GUI client** that talks to the Slay the Spire mod **CommunicationMod** over a simple stdin/stdout protocol.
 
@@ -16,44 +16,20 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-## Run locally (GUI only)
+## Run modes
 
-From the `slayTheSpireLlmBot` folder:
-
-```bash
-python main.py --mode gui
-```
-
-Notes:
-- You will see `ready` printed once on stdout. That is **expected** (it is the CommunicationMod handshake).
-- When run standalone, no state will arrive unless you pipe JSON lines into stdin.
-
-Legacy/alias entrypoint:
-
-```bash
-python run_gui.py
-```
-
-## Run headless (no GUI)
-
-This is a **placeholder** for future AI-bot mode (no Tk UI):
-
-```bash
-python main.py --mode headless
-```
-
-## Run with CommunicationMod
+### Run with CommunicationMod (recommended)
 
 CommunicationMod is responsible for launching your external process. Per its README:
 - It starts your process and waits for **`ready\n`** on stdout.
 - When the game is stable, it writes a JSON game state line to your stdin.
 - It then waits for your next command on stdout.
 
-### 1) Install CommunicationMod into ModTheSpire
+#### 1) Install CommunicationMod into ModTheSpire
 
 Follow CommunicationMod’s README instructions (copy the `.jar` into your ModTheSpire `mods` folder and enable it).
 
-### 2) Set CommunicationMod’s `command=...` in SpireConfig
+#### 2) Set CommunicationMod’s `command=...` in SpireConfig
 
 Edit config files in CommunicationMod. If you install the mod from steam mod store, the setting should be here. (Windows)
 
@@ -77,9 +53,79 @@ command=C\:\\Path\\To\\slayTheSpireLlmBot\\.venv\\Scripts\\python.exe C\:\\Path\
 
 If your paths contain spaces, you may need quoting depending on your ModTheSpire/SpireConfig setup. When in doubt, start by using a path without spaces.
 
-### 3) Launch the game
+#### 3) Launch the game
 
 Start Slay the Spire via ModTheSpire with CommunicationMod enabled. It should launch your Python process automatically.
+
+### Run locally (GUI only)
+
+From the `slayTheSpireLlmBot` folder:
+
+```bash
+python main.py --mode gui
+```
+
+Notes:
+- You will see `ready` printed once on stdout. That is **expected** (it is the CommunicationMod handshake).
+- When run standalone, no state will arrive unless you pipe JSON lines into stdin.
+
+Legacy/alias entrypoint:
+
+```bash
+python run_gui.py
+```
+
+### Run GUI replay/mock mode (no CommunicationMod)
+
+This mode is for GUI development/testing without CommunicationMod.
+
+- You must provide an explicit **file list** of JSON state files.
+- It does **not** start `StdinReaderThread`.
+- It does **not** send protocol `ready` (this mode is local only).
+- LLM suggestions remain **manual** (click Refresh or press `r`).
+
+Example:
+
+```bash
+python run_gui_replay.py debug/state_example_MAP.json debug/state_example_EVENT.json --interval-ms 800
+```
+
+Options:
+- `--interval-ms`: replay interval per state (default: 800)
+- `--loop`: loop the provided files forever
+
+
+## LLM configuration
+
+### Configure via GUI
+
+Use **Configure LLM...** in the bottom LLM panel to set:
+- Provider / API Key / Model
+- Temperature / Max Tokens / Base URL / Timeout
+
+Saving writes to:
+- `slayTheSpireLlmBot/llm_config.json` (module directory; next to `config.py`)
+
+### Environment variable overrides
+
+At runtime, environment variables override file config:
+- `STS_LLM_PROVIDER`: `deepseek|openai|anthropic`
+- `STS_LLM_API_KEY` (or `DEEPSEEK_API_KEY` fallback)
+- `STS_LLM_MODEL`
+- `STS_LLM_TEMPERATURE`
+- `STS_LLM_MAX_TOKENS`
+- `STS_LLM_BASE_URL`
+- `STS_LLM_TIMEOUT_SECONDS`
+
+## LLM suggestion panel (GUI)
+
+The bottom panel supports:
+- **Refresh Suggestion** (hotkey: `r`) — request a new suggestion (manual trigger)
+- **Use Suggestion** (hotkey: `u`) — send the suggested command to CommunicationMod (also recorded into command history/log)
+- **Configure LLM...** (hotkey: `c`) — open LLM config dialog
+
+Hotkey notes:
+- Hotkeys are global, but are ignored while typing in the **Command Input** entry.
 
 ## Protocol / logging rules
 
@@ -90,13 +136,20 @@ Log outputs:
 - Runtime logs directory: `llm_slay_the_spire_log/`
 - Command history file: `command_logs/commands.log`
 
-## Troubleshooting
+Detail protocol please refer to CommunicationMod.
 
-- **Game waits ~10s then kills the process**: CommunicationMod likely didn’t receive `ready`.
-  - Ensure your `command=` launches the correct Python and `main.py`.
-  - Check CommunicationMod’s `communication_mod_errors.log` for captured stdout/stderr and startup failures.
-- **GUI opens but no state updates**: you’re probably running standalone (not launched by CommunicationMod).
-  - Run via ModTheSpire with CommunicationMod enabled and a correct `command=...`.
+## Testing
+
+Run all tests:
+
+```bash
+pytest -q
+```
+
+Notes:
+- Most tests are unit-level.
+- There is a lightweight integration-ish test: `tests/test_gui_app_integration.py` (monkeypatch-based; does not require a real Tk mainloop).
+
 
 ## Acknowledgements
 

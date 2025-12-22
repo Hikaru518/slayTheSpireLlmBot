@@ -68,6 +68,24 @@ class CommandInputView(ttk.Frame):
         if not command:
             return
 
+        self.send_command_text(command)
+
+        # Clear + refocus for rapid command entry.
+        self._entry.delete(0, "end")
+        try:
+            self._entry.focus_set()
+        except Exception:
+            pass
+
+    def send_command_text(self, command: str) -> None:
+        """Send an explicit command string (used by other UI surfaces).
+
+        This path shares the same history + file logging as manual entry.
+        """
+        command = (command or "").strip()
+        if not command:
+            return
+
         now = datetime.now()
 
         try:
@@ -86,12 +104,10 @@ class CommandInputView(ttk.Frame):
             except Exception:
                 logger.exception("Failed to notify command history update")
 
-        # Clear + refocus for rapid command entry.
-        self._entry.delete(0, "end")
-        try:
-            self._entry.focus_set()
-        except Exception:
-            pass
+    @property
+    def entry_widget(self) -> ttk.Entry:
+        """Expose the underlying Entry widget (used for hotkey focus checks)."""
+        return self._entry
 
     def _on_send_event(self, _event: tk.Event) -> str:
         self.send()

@@ -52,13 +52,14 @@ class TestMainWindow:
             assert hasattr(window, "bottom_frame")
             assert hasattr(window, "main_paned")
             assert hasattr(window, "command_input")
-            # T12: LLM suggestion placeholder region
-            assert hasattr(window, "llm_suggestion_frame")
+            # v0.2 T6: LLM suggestion panel region
+            assert hasattr(window, "llm_panel")
+            assert hasattr(window, "_llm_panel")
             assert hasattr(window, "update_llm_suggestion")
-            assert hasattr(window, "_llm_query_button")
             assert hasattr(window, "set_suggestion_generator")
             assert hasattr(window, "set_current_state")
             assert hasattr(window, "poll_suggestion_future")
+            assert hasattr(window, "set_llm_configure_callback")
             # Command history moved to right-side notebook tab
             assert hasattr(window.state_view, "command_history_view")
         finally:
@@ -79,8 +80,16 @@ class TestMainWindow:
         try:
             window.update_llm_suggestion("play Strike", "no better option")
             assert (
-                window._llm_action_label.cget("text") == "Suggested action: play Strike"
+                window._llm_panel._action_label.cget("text")
+                == "Suggested action: play Strike"
             )
-            assert window._llm_reason_label.cget("text") == "Reason: no better option"
+            # Reason is displayed in a Text widget; just verify it contains the text.
+            window._llm_panel._reason_text.configure(state="normal")
+            try:
+                assert "no better option" in window._llm_panel._reason_text.get(
+                    "1.0", "end"
+                )
+            finally:
+                window._llm_panel._reason_text.configure(state="disabled")
         finally:
             window.destroy()

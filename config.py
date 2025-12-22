@@ -21,6 +21,9 @@ LLMProvider = Literal["deepseek", "openai", "anthropic"]
 
 logger = logging.getLogger(__name__)
 
+# Local (optional) config file used by GUI + manual testing.
+LLM_CONFIG_PATH: Path = Path(__file__).resolve().parent / "llm_config.json"
+
 
 @dataclass(frozen=True)
 class LLMConfig:
@@ -64,11 +67,10 @@ def _load_llm_config_file() -> dict[str, object]:
     This file is intended for manual testing / local usage and should not be committed.
     """
 
-    path = Path(__file__).resolve().parent / "llm_config.json"
-    if not path.exists():
+    if not LLM_CONFIG_PATH.exists():
         return {}
     try:
-        with path.open("r", encoding="utf-8") as f:
+        with LLM_CONFIG_PATH.open("r", encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             logger.warning(
@@ -79,6 +81,33 @@ def _load_llm_config_file() -> dict[str, object]:
     except Exception as e:
         logger.warning("Failed to load llm_config.json: %s", e)
         return {}
+
+def save_llm_config(config: LLMConfig) -> None:
+    """Persist LLM config to `llm_config.json`.
+
+    Notes:
+    - This is a local dev convenience; it is intentionally simple/plaintext.
+    - Environment variables still override at runtime; saving updates the file only.
+    """
+    if not isinstance(config, LLMConfig):
+        raise TypeError("config must be an LLMConfig")
+
+    data: dict[str, object] = {
+        "provider": config.provider,
+        "api_key": config.api_key or "",
+        "model": config.model,
+        "temperature": config.temperature,
+        "max_tokens": config.max_tokens,
+        "base_url": config.base_url,
+        "timeout_seconds": config.timeout_seconds,
+    }
+    try:
+        with LLM_CONFIG_PATH.open("w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
+            f.write("\n")
+    except Exception as e:
+        logger.warning("Failed to save llm_config.json: %s", e)
+        raise
 
 
 def _parse_provider(value: object | None, *, default: LLMProvider) -> LLMProvider:
@@ -177,7 +206,9 @@ __all__ = [
     "BOT_LOG_DIR",
     "COMMAND_LOG_DIR",
     "COMMAND_LOG_FILE",
+    "LLM_CONFIG_PATH",
     "LLMConfig",
     "LLMProvider",
     "get_llm_config",
+    "save_llm_config",
 ]
