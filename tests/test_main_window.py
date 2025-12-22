@@ -55,6 +55,10 @@ class TestMainWindow:
             # T12: LLM suggestion placeholder region
             assert hasattr(window, "llm_suggestion_frame")
             assert hasattr(window, "update_llm_suggestion")
+            assert hasattr(window, "_llm_query_button")
+            assert hasattr(window, "set_suggestion_generator")
+            assert hasattr(window, "set_current_state")
+            assert hasattr(window, "poll_suggestion_future")
             # Command history moved to right-side notebook tab
             assert hasattr(window.state_view, "command_history_view")
         finally:
@@ -74,7 +78,9 @@ class TestMainWindow:
 
         try:
             window.update_llm_suggestion("play Strike", "no better option")
-            assert window._llm_action_label.cget("text") == "Suggested action: play Strike"
+            assert (
+                window._llm_action_label.cget("text") == "Suggested action: play Strike"
+            )
             assert window._llm_reason_label.cget("text") == "Reason: no better option"
         finally:
             window.destroy()

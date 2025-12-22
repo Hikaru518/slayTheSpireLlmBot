@@ -1,0 +1,410 @@
+"""suggestion_generator.py (v0.2 T4)
+
+Coordinates the full suggestion generation pipeline:
+- trigger-condition checks based on CommunicationMod state
+- prompt rendering (PromptEngine)
+- async LLM call (LLMClient) using a single-worker ThreadPoolExecutor
+- cancellation when newer state arrives
+
+This module must not print to stdout (stdout is protocol-only).
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import Future, ThreadPoolExecutor
+import logging
+import threading
+import time
+from typing import Any, Optional
+
+from knowledge_base import KnowledgeBase
+from state_store import extract_prompt_entities
+
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def _safe_list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else []
+
+
+def _norm_command_token(v: Any) -> str:
+    if not isinstance(v, str):
+        return ""
+    return v.strip().lower()
+
+
+def _command_name(command: str) -> str:
+    # Command verb is the first token.
+    if not isinstance(command, str):
+        return ""
+    parts = command.strip().split()
+    return parts[0].strip().lower() if parts else ""
+
+
+def _infer_scene_type(game_state: dict[str, Any]) -> str:
+    """Infer the actual scene type from game_state.
+
+    When screen_type is "NONE", we check room_phase to determine the actual scene.
+    This handles the case where combat has screen_type="NONE" but room_phase="COMBAT".
+    """
+    screen_type = str(game_state.get("screen_type", "")).strip().upper()
+
+    # If screen_type is explicit and not NONE, use it.
+    if screen_type and screen_type != "NONE":
+        return screen_type
+
+    # When screen_type is NONE, infer from room_phase.
+    room_phase = str(game_state.get("room_phase", "")).strip().upper()
+    if room_phase == "COMBAT":
+        return "COMBAT"
+
+    # Fallback: return NONE if we can't infer.
+    return screen_type if screen_type else "NONE"
+
+
+def _dedup_preserve_case(names: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for n in names:
+        key = n.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(n)
+    return out
+
+
+def _combat_entities_for_knowledge(state: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return (hand_card_names, power_names_in_combat) for COMBAT knowledge lookup."""
+    game_state = _safe_dict(state.get("game_state"))
+    combat_state = _safe_dict(game_state.get("combat_state"))
+    hand = _safe_list(combat_state.get("hand"))
+    monsters = _safe_list(combat_state.get("monsters"))
+    player = _safe_dict(combat_state.get("player"))
+
+    hand_names: list[str] = []
+    for c in hand:
+        if isinstance(c, dict):
+            n = c.get("name")
+            if isinstance(n, str) and n.strip():
+                hand_names.append(n.strip())
+
+    power_names: list[str] = []
+    for p in _safe_list(player.get("powers")):
+        if isinstance(p, dict):
+            n = p.get("name")
+            if isinstance(n, str) and n.strip():
+                power_names.append(n.strip())
+    for m in monsters:
+        if not isinstance(m, dict):
+            continue
+        for p in _safe_list(m.get("powers")):
+            if isinstance(p, dict):
+                n = p.get("name")
+                if isinstance(n, str) and n.strip():
+                    power_names.append(n.strip())
+
+    return _dedup_preserve_case(hand_names), _dedup_preserve_case(power_names)
+
+
+def _build_combat_knowledge_payload(
+    kb: KnowledgeBase, state: dict[str, Any]
+) -> dict[str, Any]:
+    """Build structured combat knowledge (no archetypes)."""
+    hand_cards, power_names = _combat_entities_for_knowledge(state)
+
+    card_descriptions: dict[str, str] = {}
+    for name in hand_cards:
+        v = kb.query_card(name)
+        if isinstance(v, str) and v.strip():
+            card_descriptions[name] = v.strip()
+
+    power_definitions: dict[str, str] = {}
+    for name in power_names:
+        v = kb.query_power(name)
+        if isinstance(v, str) and v.strip():
+            power_definitions[name] = v.strip()
+
+    return {
+        "card_descriptions": card_descriptions,
+        "power_definitions": power_definitions,
+    }
+
+
+class SuggestionGenerator:
+    """Asynchronous LLM suggestion generator (single in-flight task)."""
+
+    def __init__(
+        self,
+        *,
+        prompt_engine: Any,
+        llm_client: Any,
+        knowledge_base: KnowledgeBase | None = None,
+        min_interval_seconds: float = 1.0,
+        supported_screen_types: Optional[set[str]] = None,
+    ) -> None:
+        self.prompt_engine = prompt_engine
+        self.llm_client = llm_client
+        self.knowledge_base = knowledge_base
+
+        self.min_interval_seconds = float(min_interval_seconds)
+        self.supported_screen_types = (
+            {s.strip().upper() for s in supported_screen_types}
+            if supported_screen_types is not None
+            else None
+        )
+
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="llm_suggestion"
+        )
+        self._lock = threading.Lock()
+        self._current_future: Future[tuple[str, str]] | None = None
+        self._generation_id = 0
+        self._last_submit_ts = 0.0
+
+    def shutdown(self) -> None:
+        """Shutdown the underlying executor."""
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            logger.exception("Failed to shutdown suggestion generator executor")
+
+    def cancel_inflight(self) -> bool:
+        """Cancel the current in-flight suggestion, if any."""
+        with self._lock:
+            fut = self._current_future
+            self._generation_id += 1  # invalidate running task result
+        if fut is None:
+            return False
+        try:
+            return fut.cancel()
+        except Exception:
+            return False
+
+    def render_prompt(self, state: dict[str, Any]) -> str | None:
+        """Synchronously render a prompt for the given state (without sending LLM request).
+
+        Returns the rendered prompt string, or None if rendering fails.
+        This is useful for displaying the prompt in the GUI before/while sending the request.
+        """
+        try:
+            game_state = _safe_dict(state.get("game_state"))
+            scene_type = _infer_scene_type(game_state)
+
+            knowledge_payload: dict[str, Any] = {}
+            if self.knowledge_base is not None:
+                if scene_type == "COMBAT":
+                    knowledge_payload = _build_combat_knowledge_payload(
+                        self.knowledge_base, state
+                    )
+                else:
+                    entities = extract_prompt_entities(state)
+                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                        character=(
+                            entities.get("character")
+                            if isinstance(entities.get("character"), str)
+                            else None
+                        ),
+                        cards=(
+                            entities.get("cards")
+                            if isinstance(entities.get("cards"), list)
+                            else None
+                        ),
+                        relics=(
+                            entities.get("relics")
+                            if isinstance(entities.get("relics"), list)
+                            else None
+                        ),
+                        potions=(
+                            entities.get("potions")
+                            if isinstance(entities.get("potions"), list)
+                            else None
+                        ),
+                    )
+
+            prompt = self.prompt_engine.render(
+                scene_type=scene_type,
+                state=state,
+                knowledge=knowledge_payload,
+            )
+            return prompt
+        except Exception as e:
+            logger.exception("Failed to render prompt for display")
+            return None
+
+    def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
+        if not isinstance(state, dict):
+            return False, "state is not a dict"
+
+        if state.get("ready_for_command") is not True:
+            return False, "not ready_for_command"
+
+        if state.get("in_game") is not True:
+            return False, "not in_game"
+
+        game_state = state.get("game_state")
+        if not isinstance(game_state, dict):
+            return False, "missing game_state"
+
+        # Infer actual scene type (handles NONE -> COMBAT case).
+        scene_type = _infer_scene_type(game_state)
+        if not scene_type or scene_type == "NONE":
+            # Even after inference, if it's still NONE and we can't determine the scene, skip.
+            # But allow COMBAT (inferred from room_phase) to pass through.
+            if scene_type != "COMBAT":
+                return (
+                    False,
+                    f"unable to infer scene type (screen_type=NONE, room_phase={game_state.get('room_phase')})",
+                )
+
+        if (
+            self.supported_screen_types is not None
+            and scene_type not in self.supported_screen_types
+        ):
+            return False, f"unsupported scene_type: {scene_type}"
+
+        now = time.time()
+        if (
+            self.min_interval_seconds > 0
+            and (now - self._last_submit_ts) < self.min_interval_seconds
+        ):
+            return False, "rate limited by min_interval_seconds"
+
+        # Fingerprint to avoid resubmitting identical context repeatedly.
+        return True, "ok"
+
+    def request_suggestion(
+        self, state: dict[str, Any]
+    ) -> Future[tuple[str, str]] | None:
+        """Request an async suggestion for the given state.
+
+        - If trigger conditions fail, returns None (no task submitted).
+        - If a new request comes in, cancels the prior future (best-effort) and invalidates its result.
+        """
+
+        ok, reason = self._should_trigger(state)
+        if not ok:
+            logger.debug("Suggestion trigger skipped: %s", reason)
+            return None
+
+        game_state = _safe_dict(state.get("game_state"))
+        # Infer actual scene type (handles NONE -> COMBAT case).
+        scene_type = _infer_scene_type(game_state)
+
+        with self._lock:
+            # Cancel any in-flight suggestion (best-effort).
+            prev = self._current_future
+            self._generation_id += 1
+            gen_id = self._generation_id
+            self._last_submit_ts = time.time()
+
+        if prev is not None and not prev.done():
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+
+        fut: Future[tuple[str, str]] = self._executor.submit(
+            self._run_generation, gen_id, scene_type, state
+        )
+
+        with self._lock:
+            self._current_future = fut
+
+        return fut
+
+    def _run_generation(
+        self, gen_id: int, scene_type: str, state: dict[str, Any]
+    ) -> tuple[str, str]:
+        # If a newer generation was requested, ignore this result.
+        with self._lock:
+            if gen_id != self._generation_id:
+                return "WAIT", "Cancelled due to newer state."
+
+        try:
+            knowledge_payload: dict[str, Any] = {}
+            if self.knowledge_base is not None:
+                if scene_type == "COMBAT":
+                    knowledge_payload = _build_combat_knowledge_payload(
+                        self.knowledge_base, state
+                    )
+                else:
+                    entities = extract_prompt_entities(state)
+                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                        character=(
+                            entities.get("character")
+                            if isinstance(entities.get("character"), str)
+                            else None
+                        ),
+                        cards=(
+                            entities.get("cards")
+                            if isinstance(entities.get("cards"), list)
+                            else None
+                        ),
+                        relics=(
+                            entities.get("relics")
+                            if isinstance(entities.get("relics"), list)
+                            else None
+                        ),
+                        potions=(
+                            entities.get("potions")
+                            if isinstance(entities.get("potions"), list)
+                            else None
+                        ),
+                    )
+
+            prompt = self.prompt_engine.render(
+                scene_type=scene_type,
+                state=state,
+                knowledge=knowledge_payload,
+            )
+
+            logger.info(
+                "LLM prompt (scene_type=%s, gen_id=%s):\n%s",
+                scene_type,
+                gen_id,
+                prompt,
+            )
+
+            action, reason = self.llm_client.generate_suggestion(prompt)
+        except Exception as e:
+            logger.exception("Suggestion generation failed")
+            return "WAIT", f"Suggestion generation failed: {e}"
+
+        # Final guard: if stale, ignore result.
+        with self._lock:
+            if gen_id != self._generation_id:
+                return "WAIT", "Cancelled due to newer state."
+
+        # Validate command against available_commands (case-insensitive).
+        available = _safe_list(state.get("available_commands"))
+        allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
+        verb = _command_name(action)
+        if allowed and verb and verb not in allowed:
+            return (
+                "WAIT",
+                f"Invalid suggested command '{action}' (verb='{verb}') not in available_commands={sorted(allowed)}.",
+            )
+
+        if not isinstance(action, str) or not action.strip():
+            return "WAIT", "LLM returned empty action."
+
+        logger.info(
+            "LLM suggestion result (scene_type=%s, gen_id=%s): action=%s reason=%s",
+            scene_type,
+            gen_id,
+            action.strip(),
+            reason,
+        )
+
+        return action.strip(), (
+            reason.strip() if isinstance(reason, str) else str(reason)
+        )
+
+
+__all__ = ["SuggestionGenerator"]

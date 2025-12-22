@@ -15,8 +15,12 @@ from typing import Any
 
 from command_history import CommandHistory
 from config import BOT_LOG_DIR
+from config import get_llm_config
 from knowledge_base import KnowledgeBase
+from llm_client import create_llm_client
 from logging_config import setup_logging
+from prompt_engine import PromptEngine
+from suggestion_generator import SuggestionGenerator
 from state_fields import StateField
 from state_store import extract_fields, update_state
 from transport import StdinReaderThread, send_ready
@@ -32,11 +36,12 @@ def run_gui() -> None:
     log_queue: queue.Queue[str] = queue.Queue()
 
     # Configure logging: stderr + file + GUI queue.
-    setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=log_queue)
+    setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.DEBUG, log_queue=log_queue)
 
     # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
+    kb = KnowledgeBase()
     try:
-        KnowledgeBase().load_all()
+        kb.load_all()
     except Exception:
         logger.exception("Knowledge base failed to load (continuing without it)")
 
@@ -48,6 +53,29 @@ def run_gui() -> None:
 
     # Construct GUI first (on main thread).
     window = MainWindow(command_history=command_history)
+
+    # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
+    suggestion_generator: SuggestionGenerator | None = None
+    try:
+        llm_cfg = get_llm_config()
+        if llm_cfg.api_key:
+            client = create_llm_client(llm_cfg)
+            suggestion_generator = SuggestionGenerator(
+                prompt_engine=PromptEngine(),
+                llm_client=client,
+                knowledge_base=kb,
+                min_interval_seconds=1.0,
+            )
+            window.set_suggestion_generator(suggestion_generator)
+            logger.info(
+                "LLM suggestion generator enabled (manual trigger via Query LLM button)."
+            )
+        else:
+            logger.info("LLM suggestion generator disabled (no API key).")
+    except Exception:
+        logger.exception(
+            "Failed to initialize LLM suggestion generator (continuing without it)"
+        )
 
     # Start stdin reader thread (background).
     reader = StdinReaderThread(state_queue)
@@ -85,6 +113,11 @@ def run_gui() -> None:
             window.state_view.logs_panel.append_lines(batch)
 
         window.after(100, poll_log_queue)
+
+    def poll_suggestion_future() -> None:
+        """Poll suggestion future completion (for manual Query LLM button)."""
+        window.poll_suggestion_future()
+        window.after(100, poll_suggestion_future)
 
     def poll_state_queue() -> None:
         latest: dict[str, Any] | None = None
@@ -131,6 +164,9 @@ def run_gui() -> None:
                 )
             )
 
+            # Update current state for manual LLM query button.
+            window.set_current_state(latest)
+
         # Schedule next poll.
         window.after(100, poll_state_queue)
 
@@ -139,17 +175,21 @@ def run_gui() -> None:
             reader.stop()
         except Exception:
             logger.exception("Failed to stop stdin reader thread")
+        try:
+            if suggestion_generator is not None:
+                suggestion_generator.shutdown()
+        except Exception:
+            logger.exception("Failed to shutdown suggestion generator")
         window.destroy()
 
     window.protocol("WM_DELETE_WINDOW", on_close)
 
-    # Start polling loop.
+    # Start polling loops.
     window.after(100, poll_log_queue)
     window.after(100, poll_state_queue)
+    window.after(100, poll_suggestion_future)
 
     window.mainloop()
 
 
 __all__ = ["run_gui"]
-
-

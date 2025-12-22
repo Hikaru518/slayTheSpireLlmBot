@@ -74,10 +74,10 @@ class TestPromptEngine:
         assert "hp: N/A/N/A" in prompt
 
     def test_knowledge_rendering_string(self) -> None:
-        """Test 4: `knowledge['relevant_knowledge']` string is used as-is."""
+        """Test 4: `knowledge['relevant_knowledge']` string is used as-is (non-COMBAT scenes)."""
         engine = PromptEngine()
         knowledge = {"relevant_knowledge": "cards:\n- Strike: Deal 6 damage."}
-        prompt = engine.render(scene_type="COMBAT", state={}, knowledge=knowledge)
+        prompt = engine.render(scene_type="MAP", state={}, knowledge=knowledge)
         assert "relevant_knowledge:" in prompt
         assert "Deal 6 damage" in prompt
 
