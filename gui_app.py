@@ -36,7 +36,7 @@ def run_gui() -> None:
     log_queue: queue.Queue[str] = queue.Queue()
 
     # Configure logging: stderr + file + GUI queue.
-    setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=log_queue)
+    setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.DEBUG, log_queue=log_queue)
 
     # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
     kb = KnowledgeBase()

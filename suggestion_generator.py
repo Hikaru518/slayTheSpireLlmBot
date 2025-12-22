@@ -67,6 +67,75 @@ def _infer_scene_type(game_state: dict[str, Any]) -> str:
     return screen_type if screen_type else "NONE"
 
 
+def _dedup_preserve_case(names: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for n in names:
+        key = n.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(n)
+    return out
+
+
+def _combat_entities_for_knowledge(state: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return (hand_card_names, power_names_in_combat) for COMBAT knowledge lookup."""
+    game_state = _safe_dict(state.get("game_state"))
+    combat_state = _safe_dict(game_state.get("combat_state"))
+    hand = _safe_list(combat_state.get("hand"))
+    monsters = _safe_list(combat_state.get("monsters"))
+    player = _safe_dict(combat_state.get("player"))
+
+    hand_names: list[str] = []
+    for c in hand:
+        if isinstance(c, dict):
+            n = c.get("name")
+            if isinstance(n, str) and n.strip():
+                hand_names.append(n.strip())
+
+    power_names: list[str] = []
+    for p in _safe_list(player.get("powers")):
+        if isinstance(p, dict):
+            n = p.get("name")
+            if isinstance(n, str) and n.strip():
+                power_names.append(n.strip())
+    for m in monsters:
+        if not isinstance(m, dict):
+            continue
+        for p in _safe_list(m.get("powers")):
+            if isinstance(p, dict):
+                n = p.get("name")
+                if isinstance(n, str) and n.strip():
+                    power_names.append(n.strip())
+
+    return _dedup_preserve_case(hand_names), _dedup_preserve_case(power_names)
+
+
+def _build_combat_knowledge_payload(
+    kb: KnowledgeBase, state: dict[str, Any]
+) -> dict[str, Any]:
+    """Build structured combat knowledge (no archetypes)."""
+    hand_cards, power_names = _combat_entities_for_knowledge(state)
+
+    card_descriptions: dict[str, str] = {}
+    for name in hand_cards:
+        v = kb.query_card(name)
+        if isinstance(v, str) and v.strip():
+            card_descriptions[name] = v.strip()
+
+    power_definitions: dict[str, str] = {}
+    for name in power_names:
+        v = kb.query_power(name)
+        if isinstance(v, str) and v.strip():
+            power_definitions[name] = v.strip()
+
+    return {
+        "card_descriptions": card_descriptions,
+        "power_definitions": power_definitions,
+    }
+
+
 class SuggestionGenerator:
     """Asynchronous LLM suggestion generator (single in-flight task)."""
 
@@ -97,7 +166,6 @@ class SuggestionGenerator:
         self._current_future: Future[tuple[str, str]] | None = None
         self._generation_id = 0
         self._last_submit_ts = 0.0
-        self._last_fingerprint: str | None = None
 
     def shutdown(self) -> None:
         """Shutdown the underlying executor."""
@@ -130,29 +198,34 @@ class SuggestionGenerator:
 
             knowledge_payload: dict[str, Any] = {}
             if self.knowledge_base is not None:
-                entities = extract_prompt_entities(state)
-                knowledge_payload = self.knowledge_base.build_relevant_knowledge(
-                    character=(
-                        entities.get("character")
-                        if isinstance(entities.get("character"), str)
-                        else None
-                    ),
-                    cards=(
-                        entities.get("cards")
-                        if isinstance(entities.get("cards"), list)
-                        else None
-                    ),
-                    relics=(
-                        entities.get("relics")
-                        if isinstance(entities.get("relics"), list)
-                        else None
-                    ),
-                    potions=(
-                        entities.get("potions")
-                        if isinstance(entities.get("potions"), list)
-                        else None
-                    ),
-                )
+                if scene_type == "COMBAT":
+                    knowledge_payload = _build_combat_knowledge_payload(
+                        self.knowledge_base, state
+                    )
+                else:
+                    entities = extract_prompt_entities(state)
+                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                        character=(
+                            entities.get("character")
+                            if isinstance(entities.get("character"), str)
+                            else None
+                        ),
+                        cards=(
+                            entities.get("cards")
+                            if isinstance(entities.get("cards"), list)
+                            else None
+                        ),
+                        relics=(
+                            entities.get("relics")
+                            if isinstance(entities.get("relics"), list)
+                            else None
+                        ),
+                        potions=(
+                            entities.get("potions")
+                            if isinstance(entities.get("potions"), list)
+                            else None
+                        ),
+                    )
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -203,13 +276,6 @@ class SuggestionGenerator:
             return False, "rate limited by min_interval_seconds"
 
         # Fingerprint to avoid resubmitting identical context repeatedly.
-        available = _safe_list(state.get("available_commands"))
-        choice_list = _safe_list(game_state.get("choice_list"))
-        screen_state = _safe_dict(game_state.get("screen_state"))
-        fp = f"{scene_type}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
-        if self._last_fingerprint == fp:
-            return False, "duplicate state fingerprint"
-
         return True, "ok"
 
     def request_suggestion(
@@ -236,11 +302,6 @@ class SuggestionGenerator:
             self._generation_id += 1
             gen_id = self._generation_id
             self._last_submit_ts = time.time()
-            # Update fingerprint now to avoid double-submits.
-            available = _safe_list(state.get("available_commands"))
-            choice_list = _safe_list(game_state.get("choice_list"))
-            screen_state = _safe_dict(game_state.get("screen_state"))
-            self._last_fingerprint = f"{scene_type}|avail={','.join(_norm_command_token(x) for x in available)}|choices={len(choice_list)}|screen_state_keys={','.join(sorted(screen_state.keys()))}"
 
         if prev is not None and not prev.done():
             try:
@@ -268,29 +329,34 @@ class SuggestionGenerator:
         try:
             knowledge_payload: dict[str, Any] = {}
             if self.knowledge_base is not None:
-                entities = extract_prompt_entities(state)
-                knowledge_payload = self.knowledge_base.build_relevant_knowledge(
-                    character=(
-                        entities.get("character")
-                        if isinstance(entities.get("character"), str)
-                        else None
-                    ),
-                    cards=(
-                        entities.get("cards")
-                        if isinstance(entities.get("cards"), list)
-                        else None
-                    ),
-                    relics=(
-                        entities.get("relics")
-                        if isinstance(entities.get("relics"), list)
-                        else None
-                    ),
-                    potions=(
-                        entities.get("potions")
-                        if isinstance(entities.get("potions"), list)
-                        else None
-                    ),
-                )
+                if scene_type == "COMBAT":
+                    knowledge_payload = _build_combat_knowledge_payload(
+                        self.knowledge_base, state
+                    )
+                else:
+                    entities = extract_prompt_entities(state)
+                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
+                        character=(
+                            entities.get("character")
+                            if isinstance(entities.get("character"), str)
+                            else None
+                        ),
+                        cards=(
+                            entities.get("cards")
+                            if isinstance(entities.get("cards"), list)
+                            else None
+                        ),
+                        relics=(
+                            entities.get("relics")
+                            if isinstance(entities.get("relics"), list)
+                            else None
+                        ),
+                        potions=(
+                            entities.get("potions")
+                            if isinstance(entities.get("potions"), list)
+                            else None
+                        ),
+                    )
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,

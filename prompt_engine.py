@@ -55,6 +55,78 @@ def _safe_dict(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def _norm_key(name: str) -> str:
+    if not isinstance(name, str):
+        return ""
+    return name.strip().lower()
+
+
+def _count_cards_by_name(cards: list[Any]) -> list[dict[str, Any]]:
+    """Return a compact preview list: [{name, count}, ...]."""
+    counts: dict[str, int] = {}
+    order: list[str] = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        n = c.get("name")
+        if not isinstance(n, str) or not n.strip():
+            continue
+        key = n.strip()
+        if key not in counts:
+            order.append(key)
+            counts[key] = 0
+        counts[key] += 1
+    return [{"name": n, "count": counts.get(n, 0)} for n in order]
+
+
+def _parse_kv_section(text: str, section_name: str) -> dict[str, str]:
+    """Parse simple 'section:\\n- Name: Value' blocks from a knowledge string."""
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    out: dict[str, str] = {}
+    in_section = False
+    header = f"{section_name.strip().lower()}:"
+    for ln in lines:
+        low = ln.strip().lower()
+        if low == header:
+            in_section = True
+            continue
+        if in_section and (not ln.strip() or (not ln.lstrip().startswith("-") and low.endswith(":"))):
+            # Stop on blank or next header-ish line.
+            if low.endswith(":") and not ln.lstrip().startswith("-"):
+                in_section = False
+            continue
+        if not in_section:
+            continue
+        s = ln.strip()
+        if not s.startswith("-"):
+            continue
+        s = s.lstrip("-").strip()
+        if ":" not in s:
+            continue
+        name, val = s.split(":", 1)
+        name = name.strip()
+        val = val.strip()
+        if not name:
+            continue
+        out[name] = val
+    return out
+
+
+def _sub_x(template: Any, amount: Any) -> str | None:
+    """Substitute X in a KB template with amount (best-effort)."""
+    if not isinstance(template, str) or not template.strip():
+        return None
+    if amount is None:
+        return template
+    try:
+        a = int(amount)
+    except Exception:
+        return template
+    return template.replace("X", str(a))
+
+
 def _format_card_list(cards: list[Any]) -> str:
     if not cards:
         return "N/A"
@@ -212,6 +284,44 @@ class PromptEngine:
             ]
         )
 
+    def _get_combat_static_instructions(self) -> str:
+        """Get COMBAT-only static instructions (aligned with docs/prompts/combat_prompt.md)."""
+        return "\n".join(
+            [
+                "=== STATIC INSTRUCTIONS (KV-cache friendly) ===",
+                "You are controlling the player in Slay the Spire.",
+                "You must suggest exactly ONE next command.",
+                "",
+                "Output format (strict):",
+                'Return ONLY a JSON object: {"action": "<COMMAND>", "reason": "<SHORT_REASON>"}.',
+                "Do NOT include markdown code fences.",
+                "",
+                "Combat goals (in priority order):",
+                "1) Do NOT let your HP become 0. You must defeat ALL enemies in this combat.",
+                "2) Under goal (1), preserve HP as much as reasonable, EXCEPT in boss fights where trading HP for winning is acceptable.",
+                "3) Each turn you have limited Energy. Playing cards consumes Energy; plan around Energy and legality.",
+                "4) Block prevents incoming attack damage, but remaining Block is lost at the start of your next turn.",
+                "",
+                "Rules:",
+                "- Only use commands that appear in available_commands (case-insensitive).",
+                "- Always output one command from available_commands (no 'unsure' responses).",
+                "- Use WAIT only when an error/inconsistency/missing required context prevents choosing a valid command. In that case set reason to start with 'ERROR:'.",
+                "",
+                "COMBAT command specs (v1):",
+                "- Allowed commands: PLAY, END, POTION, WAIT",
+                "- Disallowed commands in COMBAT: KEY, CLICK, STATE",
+                "",
+                "PLAY:",
+                "- CardIndex is 1-based for hand positions; special case: 0 means the 10th card.",
+                "- TargetIndex is 0-based (only for cards requiring a target).",
+                "- If the card does NOT require a target, use PLAY <CardIndex> (omit TargetIndex).",
+                "",
+                "POTION:",
+                "- POTION <use|discard> <PotionSlot> [TargetIndex]",
+                "- PotionSlot is 0-based; TargetIndex is 0-based when required.",
+            ]
+        )
+
     def _render_common_state_info(self, state: dict[str, Any]) -> str:
         """Extract and format common state information (player, relics, potions, etc.)."""
         state = _safe_dict(state)
@@ -257,6 +367,9 @@ class PromptEngine:
         state: dict[str, Any],
         knowledge: dict[str, Any],
         extra_state_lines: list[str] | None = None,
+        *,
+        static_instructions_override: str | None = None,
+        include_knowledge_block: bool = True,
     ) -> str:
         """Build a complete prompt from components.
         
@@ -291,13 +404,18 @@ class PromptEngine:
             state_block = "\n".join([state_header, "", common_info])
 
         # Knowledge block
-        knowledge_block = self._render_knowledge_block(knowledge)
+        knowledge_block = self._render_knowledge_block(knowledge) if include_knowledge_block else ""
 
         # Combine all parts
+        static_block = (
+            static_instructions_override
+            if isinstance(static_instructions_override, str) and static_instructions_override.strip()
+            else self._get_static_instructions()
+        )
         return (
             "\n\n".join(
                 [
-                    self._get_static_instructions(),
+                    static_block,
                     scene_instructions,
                     "=== DYNAMIC CONTEXT (NOT cache-friendly) ===",
                     state_block,
@@ -314,31 +432,177 @@ class PromptEngine:
     def _render_combat(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
         """Render prompt for COMBAT scene."""
         game_state = _safe_dict(state.get("game_state"))
-        combat_state = game_state.get("combat_state")
+        combat_state = _safe_dict(game_state.get("combat_state"))
 
-        scene_instructions = "\n".join(
-            [
-                "Scene: COMBAT",
-                "Goal: win the fight while preserving HP and resources.",
-                "If PLAY is available, you may play a card by index/target per available command spec.",
-                "If END is available and no better play exists, end the turn.",
-            ]
-        )
+        # Knowledge inputs (preferred: structured maps; fallback: parse from relevant_knowledge string).
+        knowledge = _safe_dict(knowledge)
+        card_desc_map: dict[str, str] = {}
+        if isinstance(knowledge.get("card_descriptions"), dict):
+            card_desc_map = {
+                str(k): str(v)
+                for k, v in knowledge.get("card_descriptions", {}).items()
+                if isinstance(k, str) and isinstance(v, str)
+            }
+        if not card_desc_map:
+            rk = knowledge.get("relevant_knowledge")
+            if isinstance(rk, str):
+                card_desc_map = _parse_kv_section(rk, "cards")
 
-        extra_lines: list[str] = []
-        if combat_state is not None:
-            extra_lines.append("combat_state (raw json):")
-            extra_lines.append(_as_json(combat_state)[:4000])
+        power_def_map: dict[str, str] = {}
+        if isinstance(knowledge.get("power_definitions"), dict):
+            power_def_map = {
+                str(k): str(v)
+                for k, v in knowledge.get("power_definitions", {}).items()
+                if isinstance(k, str) and isinstance(v, str)
+            }
 
-        choice_list = _safe_list(game_state.get("choice_list"))
-        if choice_list:
-            extra_lines.append("")
-            extra_lines.append("choice_list:")
-            extra_lines.extend(
-                [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
+        scene_instructions = "Scene: COMBAT"
+
+        # Build structured dynamic context for COMBAT (no raw combat_state).
+        player_cs = _safe_dict(combat_state.get("player"))
+        monsters_cs = _safe_list(combat_state.get("monsters"))
+        hand_cs = _safe_list(combat_state.get("hand"))
+        draw_pile_cs = _safe_list(combat_state.get("draw_pile"))
+        discard_pile_cs = _safe_list(combat_state.get("discard_pile"))
+        exhaust_pile_cs = _safe_list(combat_state.get("exhaust_pile"))
+
+        def render_power_list(powers: Any) -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            for p in _safe_list(powers):
+                if not isinstance(p, dict):
+                    continue
+                name = _safe_str(p.get("name"))
+                if name == "N/A":
+                    continue
+                amount = p.get("amount")
+                # Match power_definitions case-insensitively.
+                tmpl = None
+                for k, v in power_def_map.items():
+                    if _norm_key(k) == _norm_key(name):
+                        tmpl = v
+                        break
+                desc = _sub_x(tmpl, amount) if tmpl is not None else None
+                row: dict[str, Any] = {"name": name}
+                if amount is not None:
+                    row["amount"] = amount
+                if desc:
+                    row["description"] = desc
+                out.append(row)
+            return out
+
+        # Hand cards (1-based indices for PLAY).
+        hand_out: list[dict[str, Any]] = []
+        used_card_names: list[str] = []
+        for i, c in enumerate(hand_cs):
+            if not isinstance(c, dict):
+                continue
+            name = _safe_str(c.get("name"))
+            if name == "N/A":
+                continue
+            used_card_names.append(name)
+            hand_out.append(
+                {
+                    "card_index": i + 1,
+                    "name": name,
+                    "cost": c.get("cost"),
+                    "requires_target": c.get("has_target"),
+                    "playable": c.get("is_playable"),
+                }
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        # Deduplicated card descriptions (only for cards present in hand).
+        card_descriptions: dict[str, str] = {}
+        for nm in used_card_names:
+            if nm in card_desc_map:
+                card_descriptions[nm] = card_desc_map[nm]
+
+        # Monsters (0-based indices for targets).
+        monsters_out: list[dict[str, Any]] = []
+        for mi, m in enumerate(monsters_cs):
+            if not isinstance(m, dict):
+                continue
+            monsters_out.append(
+                {
+                    "index": mi,
+                    "name": _safe_str(m.get("name")),
+                    "hp": f"{_safe_str(m.get('current_hp'))}/{_safe_str(m.get('max_hp'))}",
+                    "block": m.get("block"),
+                    "intent": m.get("intent"),
+                    "powers": render_power_list(m.get("powers")),
+                }
+            )
+
+        # Player basics.
+        player_block = player_cs.get("block")
+        player_hp = f"{_safe_str(player_cs.get('current_hp', game_state.get('current_hp')))}/{_safe_str(player_cs.get('max_hp', game_state.get('max_hp')))}"
+        player_energy = player_cs.get("energy")
+
+        # Relics/potions from game_state (not combat_state).
+        relics_out: list[dict[str, Any]] = []
+        for r in _safe_list(game_state.get("relics")):
+            if not isinstance(r, dict):
+                continue
+            row: dict[str, Any] = {"name": _safe_str(r.get("name"))}
+            if r.get("counter") is not None:
+                row["counter"] = r.get("counter")
+            relics_out.append(row)
+
+        potions_out: list[dict[str, Any]] = []
+        for si, p in enumerate(_safe_list(game_state.get("potions"))):
+            if not isinstance(p, dict):
+                continue
+            potions_out.append(
+                {
+                    "slot": si,
+                    "name": _safe_str(p.get("name")),
+                    "can_use": p.get("can_use"),
+                    "can_discard": p.get("can_discard"),
+                    "requires_target": p.get("requires_target"),
+                }
+            )
+
+        turn_num = combat_state.get("turn")
+        dyn: dict[str, Any] = {
+            "scene": "COMBAT",
+            "screen_type": game_state.get("screen_type"),
+            "ready_for_command": state.get("ready_for_command"),
+            "in_game": state.get("in_game"),
+            "available_commands": _safe_list(state.get("available_commands")),
+            "turn": {
+                "number": turn_num,
+                "is_first_turn": True if turn_num == 1 else False if isinstance(turn_num, int) else None,
+                "cards_discarded_this_turn": combat_state.get("cards_discarded_this_turn"),
+            },
+            "power_definitions": power_def_map,
+            "player": {
+                "class": game_state.get("class"),
+                "hp": player_hp,
+                "block": player_block,
+                "energy": player_energy,
+                "powers": render_power_list(player_cs.get("powers")),
+                "relics": relics_out,
+                "potions": potions_out,
+            },
+            "hand": hand_out,
+            "card_descriptions": card_descriptions,
+            "monsters": monsters_out,
+            "piles": {
+                "draw_pile": {"size": len(draw_pile_cs), "preview": _count_cards_by_name(draw_pile_cs)},
+                "discard_pile": {"size": len(discard_pile_cs), "preview": _count_cards_by_name(discard_pile_cs)},
+                "exhaust_pile": {"size": len(exhaust_pile_cs), "preview": _count_cards_by_name(exhaust_pile_cs)},
+            },
+        }
+
+        extra_lines: list[str] = ["combat_context (structured json):", _as_json(dyn)]
+
+        return self._build_prompt(
+            scene_instructions,
+            state,
+            knowledge={},
+            extra_state_lines=extra_lines,
+            static_instructions_override=self._get_combat_static_instructions(),
+            include_knowledge_block=False,
+        )
 
     def _render_map(self, state: dict[str, Any], knowledge: dict[str, Any]) -> str:
         """Render prompt for MAP scene."""
