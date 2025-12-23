@@ -34,6 +34,22 @@ class TestPromptEngine:
             "=== DYNAMIC CONTEXT"
         )
 
+    def test_combat_includes_gameplay_knowledge_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="COMBAT", state={}, knowledge={})
+        assert "=== GAMEPLAY KNOWLEDGE (REFERENCE; quoted) ===" in prompt
+        # Ensure filename ordering is stable (Cards.md before Debuff.md)
+        assert "BEGIN QUOTED FILE: game_knowledge/gameplay/Cards.md" in prompt
+        assert "BEGIN QUOTED FILE: game_knowledge/gameplay/Debuff.md" in prompt
+        assert prompt.index("game_knowledge/gameplay/Cards.md") < prompt.index(
+            "game_knowledge/gameplay/Debuff.md"
+        )
+
+    def test_prompt_max_tokens_guardrail(self) -> None:
+        engine = PromptEngine(prompt_max_tokens=10)
+        with pytest.raises(ValueError):
+            engine.render(scene_type="COMBAT", state={}, knowledge={})
+
     @pytest.mark.parametrize(
         "scene_type,expected_scene_line",
         [

@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import logging
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from knowledge_base import KnowledgeBase
 from state_store import extract_prompt_entities
@@ -147,10 +147,12 @@ class SuggestionGenerator:
         knowledge_base: KnowledgeBase | None = None,
         min_interval_seconds: float = 1.0,
         supported_screen_types: Optional[set[str]] = None,
+        stream_handler: Callable[[str, str], None] | None = None,
     ) -> None:
         self.prompt_engine = prompt_engine
         self.llm_client = llm_client
         self.knowledge_base = knowledge_base
+        self.stream_handler = stream_handler
 
         self.min_interval_seconds = float(min_interval_seconds)
         self.supported_screen_types = (
@@ -166,6 +168,19 @@ class SuggestionGenerator:
         self._current_future: Future[tuple[str, str]] | None = None
         self._generation_id = 0
         self._last_submit_ts = 0.0
+
+    def _emit_stream(self, gen_id: int, kind: str, text: str) -> None:
+        """Emit a stream event iff this generation is still current."""
+        if self.stream_handler is None:
+            return
+        with self._lock:
+            if gen_id != self._generation_id:
+                return
+        try:
+            self.stream_handler(kind, text)
+        except Exception:
+            # Best-effort; streaming UI must not break generation.
+            pass
 
     def shutdown(self) -> None:
         """Shutdown the underlying executor."""
@@ -303,6 +318,9 @@ class SuggestionGenerator:
             gen_id = self._generation_id
             self._last_submit_ts = time.time()
 
+        # Clear any previous stream output for a fresh run (GUI can ignore if not wired).
+        self._emit_stream(gen_id, "reset", "")
+
         if prev is not None and not prev.done():
             try:
                 prev.cancel()
@@ -371,7 +389,10 @@ class SuggestionGenerator:
                 prompt,
             )
 
-            action, reason = self.llm_client.generate_suggestion(prompt)
+            action, reason = self.llm_client.generate_suggestion(
+                prompt,
+                stream_handler=lambda kind, text: self._emit_stream(gen_id, kind, text),
+            )
         except Exception as e:
             logger.exception("Suggestion generation failed")
             return "WAIT", f"Suggestion generation failed: {e}"

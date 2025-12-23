@@ -17,7 +17,8 @@ from abc import ABC, abstractmethod
 import json
 import logging
 import re
-from typing import Any
+import time
+from typing import Any, Callable
 
 import requests
 
@@ -31,7 +32,12 @@ class LLMClient(ABC):
     """Abstract interface for LLM suggestion generation."""
 
     @abstractmethod
-    def generate_suggestion(self, prompt: str) -> tuple[str, str]:
+    def generate_suggestion(
+        self,
+        prompt: str,
+        *,
+        stream_handler: Callable[[str, str], None] | None = None,
+    ) -> tuple[str, str]:
         """Generate the next action suggestion.
 
         Returns:
@@ -112,7 +118,12 @@ class DeepSeekClient(LLMClient):
         base = (self.config.base_url or "").rstrip("/")
         return f"{base}/chat/completions"
 
-    def generate_suggestion(self, prompt: str) -> tuple[str, str]:
+    def generate_suggestion(
+        self,
+        prompt: str,
+        *,
+        stream_handler: Callable[[str, str], None] | None = None,
+    ) -> tuple[str, str]:
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
 
@@ -127,12 +138,15 @@ class DeepSeekClient(LLMClient):
             "Authorization": f"Bearer {self.config.api_key}",
             "Content-Type": "application/json",
         }
+        use_stream = stream_handler is not None
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
         }
+        if use_stream:
+            payload["stream"] = True
 
         logger.info(
             "LLM request: provider=deepseek model=%s url=%s temperature=%s max_tokens=%s prompt_len=%d",
@@ -149,6 +163,7 @@ class DeepSeekClient(LLMClient):
                 headers=headers,
                 json=payload,
                 timeout=self.config.timeout_seconds,
+                stream=use_stream,
             )
         except requests.exceptions.Timeout:
             logger.warning(
@@ -159,17 +174,15 @@ class DeepSeekClient(LLMClient):
             logger.warning("LLM request failed: %s", e)
             return "WAIT", f"LLM request failed: {e}"
 
-        # Try to parse JSON body for both success and error paths.
-        data: Any = None
-        try:
-            data = resp.json()
-        except Exception:
-            data = None
-
         if resp.status_code != 200:
             logger.warning("LLM response error: http_status=%s", resp.status_code)
             # Extract a useful error message.
             error_msg = ""
+            data: Any = None
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
             if isinstance(data, dict):
                 err = data.get("error")
                 if isinstance(err, dict):
@@ -196,22 +209,117 @@ class DeepSeekClient(LLMClient):
                 return "WAIT", f"LLM rate limited (HTTP 429). {error_msg}".strip()
             return "WAIT", f"LLM error (HTTP {status}). {error_msg}".strip()
 
-        # Success path: parse choices[0].message content.
-        if not isinstance(data, dict):
-            return "WAIT", "LLM response JSON is not an object."
+        # Success path (streaming): parse SSE chunks and emit incremental deltas.
+        if use_stream:
+            reasoning_parts: list[str] = []
+            content_parts: list[str] = []
 
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            return "WAIT", "LLM response missing choices."
+            last_emit_ts = 0.0
+            pending_reasoning: list[str] = []
+            pending_content: list[str] = []
 
-        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
-        if not isinstance(msg, dict):
-            return "WAIT", "LLM response missing message."
+            def flush_pending() -> None:
+                nonlocal last_emit_ts
+                if stream_handler is None:
+                    return
+                if pending_reasoning:
+                    try:
+                        stream_handler("reasoning", "".join(pending_reasoning))
+                    except Exception:
+                        # Best-effort; don't fail suggestion generation due to UI callback errors.
+                        pass
+                    pending_reasoning.clear()
+                if pending_content:
+                    try:
+                        stream_handler("content", "".join(pending_content))
+                    except Exception:
+                        pass
+                    pending_content.clear()
+                last_emit_ts = time.time()
 
-        content = msg.get("content")
-        reasoning = msg.get("reasoning_content")
-        reasoning_text = reasoning.strip() if isinstance(reasoning, str) else ""
-        content_text = content.strip() if isinstance(content, str) else ""
+            try:
+                for raw in resp.iter_lines(decode_unicode=True):
+                    if not raw:
+                        continue
+                    line = raw.strip()
+                    # SSE comments / heartbeats start with ":".
+                    if not line or line.startswith(":"):
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+
+                    data_str = line[len("data:") :].strip()
+                    if data_str == "[DONE]":
+                        break
+
+                    try:
+                        chunk = json.loads(data_str)
+                    except Exception:
+                        continue
+                    if not isinstance(chunk, dict):
+                        continue
+
+                    choices = chunk.get("choices")
+                    if not isinstance(choices, list) or not choices:
+                        continue
+                    c0 = choices[0] if isinstance(choices[0], dict) else {}
+                    delta = c0.get("delta") if isinstance(c0, dict) else None
+                    if not isinstance(delta, dict):
+                        continue
+
+                    rc = delta.get("reasoning_content")
+                    if isinstance(rc, str) and rc:
+                        reasoning_parts.append(rc)
+                        pending_reasoning.append(rc)
+
+                    cc = delta.get("content")
+                    if isinstance(cc, str) and cc:
+                        content_parts.append(cc)
+                        pending_content.append(cc)
+
+                    # Throttle UI updates to avoid flooding Tk with tiny chunks.
+                    now = time.time()
+                    if (now - last_emit_ts) >= 0.05 or len(pending_content) + len(
+                        pending_reasoning
+                    ) >= 50:
+                        flush_pending()
+            except requests.exceptions.Timeout:
+                logger.warning(
+                    "LLM streaming request timed out (timeout=%ss)",
+                    self.config.timeout_seconds,
+                )
+                return "WAIT", "LLM request timed out."
+            except requests.exceptions.RequestException as e:
+                logger.warning("LLM streaming request failed: %s", e)
+                return "WAIT", f"LLM request failed: {e}"
+            finally:
+                flush_pending()
+
+            reasoning_text = "".join(reasoning_parts).strip()
+            content_text = "".join(content_parts).strip()
+        else:
+            # Success path (non-stream): parse choices[0].message content.
+            data: Any = None
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
+
+            if not isinstance(data, dict):
+                return "WAIT", "LLM response JSON is not an object."
+
+            choices = data.get("choices")
+            if not isinstance(choices, list) or not choices:
+                return "WAIT", "LLM response missing choices."
+
+            msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+            if not isinstance(msg, dict):
+                return "WAIT", "LLM response missing message."
+
+            content = msg.get("content")
+            reasoning = msg.get("reasoning_content")
+            reasoning_text = reasoning.strip() if isinstance(reasoning, str) else ""
+            content_text = content.strip() if isinstance(content, str) else ""
 
         # For logging/debugging: keep the full raw output (reasoning + content).
         full_parts: list[str] = []
@@ -221,7 +329,7 @@ class DeepSeekClient(LLMClient):
             full_parts.append(content_text)
         full_text = "\n\n".join(full_parts).strip()
 
-        # For UI/result: do NOT include reasoning_content (chain-of-thought) in parsing/display.
+        # For parsing/result: prefer content (reasoning is supplementary).
         parse_text = content_text or full_text
 
         if not parse_text:
@@ -231,7 +339,7 @@ class DeepSeekClient(LLMClient):
         if full_text:
             logger.info("LLM raw output:\n%s", full_text)
         if reasoning_text:
-            logger.info("LLM reasoning_content (not shown in GUI):\n%s", reasoning_text)
+            logger.info("LLM reasoning_content:\n%s", reasoning_text)
         if content_text:
             logger.info("LLM content:\n%s", content_text)
 
@@ -250,7 +358,12 @@ class OpenAIClient(LLMClient):
     def __init__(self, config: LLMConfig):
         self.config = config
 
-    def generate_suggestion(self, prompt: str) -> tuple[str, str]:
+    def generate_suggestion(
+        self,
+        prompt: str,
+        *,
+        stream_handler: Callable[[str, str], None] | None = None,
+    ) -> tuple[str, str]:
         raise NotImplementedError("OpenAIClient is not implemented in v0.2")
 
 
@@ -260,7 +373,12 @@ class AnthropicClient(LLMClient):
     def __init__(self, config: LLMConfig):
         self.config = config
 
-    def generate_suggestion(self, prompt: str) -> tuple[str, str]:
+    def generate_suggestion(
+        self,
+        prompt: str,
+        *,
+        stream_handler: Callable[[str, str], None] | None = None,
+    ) -> tuple[str, str]:
         raise NotImplementedError("AnthropicClient is not implemented in v0.2")
 
 

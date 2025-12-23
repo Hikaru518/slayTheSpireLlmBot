@@ -68,10 +68,12 @@ class LLMPanel(ttk.Frame):
         # Layout:
         # row 0: status (right)
         # row 1: action label
-        # row 2: reason text (scrollable)
-        # row 3: buttons
+        # row 2: stream viewer (thinking + answer)
+        # row 3: reason text (scrollable)
+        # row 4: buttons
         self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
+        self.rowconfigure(3, weight=1)
 
         header = ttk.Frame(self)
         header.grid(row=0, column=0, sticky="ew")
@@ -85,8 +87,53 @@ class LLMPanel(ttk.Frame):
         )
         self._action_label.grid(row=1, column=0, sticky="w", pady=(4, 4))
 
+        # Stream viewer (Thinking + Answer), displayed above the final parsed reason box.
+        stream_frame = ttk.Frame(self)
+        stream_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 6))
+        stream_frame.columnconfigure(0, weight=1)
+        stream_frame.rowconfigure(0, weight=1)
+        stream_frame.rowconfigure(1, weight=1)
+
+        thinking_frame = ttk.LabelFrame(stream_frame, text="Thinking", padding=(6, 4))
+        thinking_frame.grid(row=0, column=0, sticky="nsew")
+        thinking_frame.columnconfigure(0, weight=1)
+        thinking_frame.rowconfigure(0, weight=1)
+
+        self._thinking_text = tk.Text(
+            thinking_frame,
+            wrap="word",
+            height=4,
+            undo=False,
+        )
+        self._thinking_text.grid(row=0, column=0, sticky="nsew")
+        thinking_scroll_y = ttk.Scrollbar(
+            thinking_frame, orient="vertical", command=self._thinking_text.yview
+        )
+        thinking_scroll_y.grid(row=0, column=1, sticky="ns")
+        self._thinking_text.configure(yscrollcommand=thinking_scroll_y.set)
+        self._thinking_text.configure(state="disabled")
+
+        answer_frame = ttk.LabelFrame(stream_frame, text="Answer (raw)", padding=(6, 4))
+        answer_frame.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        answer_frame.columnconfigure(0, weight=1)
+        answer_frame.rowconfigure(0, weight=1)
+
+        self._answer_text = tk.Text(
+            answer_frame,
+            wrap="word",
+            height=4,
+            undo=False,
+        )
+        self._answer_text.grid(row=0, column=0, sticky="nsew")
+        answer_scroll_y = ttk.Scrollbar(
+            answer_frame, orient="vertical", command=self._answer_text.yview
+        )
+        answer_scroll_y.grid(row=0, column=1, sticky="ns")
+        self._answer_text.configure(yscrollcommand=answer_scroll_y.set)
+        self._answer_text.configure(state="disabled")
+
         reason_frame = ttk.Frame(self)
-        reason_frame.grid(row=2, column=0, sticky="nsew")
+        reason_frame.grid(row=3, column=0, sticky="nsew")
         reason_frame.columnconfigure(0, weight=1)
         reason_frame.rowconfigure(0, weight=1)
 
@@ -108,7 +155,7 @@ class LLMPanel(ttk.Frame):
         self._reason_text.configure(state="disabled")
 
         btn_row = ttk.Frame(self)
-        btn_row.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        btn_row.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         btn_row.columnconfigure(0, weight=1)
 
         self._use_btn = ttk.Button(
@@ -126,6 +173,44 @@ class LLMPanel(ttk.Frame):
         self._cfg_btn.grid(row=0, column=2, sticky="e")
 
         self.apply_state(LLMPanelState())
+
+    def reset_stream(self) -> None:
+        """Clear the streaming Thinking/Answer buffers (call on Tk main thread)."""
+        for w in (self._thinking_text, self._answer_text):
+            w.configure(state="normal")
+            w.delete("1.0", "end")
+            w.configure(state="disabled")
+
+    def append_thinking(self, text: str) -> None:
+        """Append streamed thinking text (call on Tk main thread)."""
+        if not isinstance(text, str) or not text:
+            return
+        self._thinking_text.configure(state="normal")
+        self._thinking_text.insert("end", text)
+        self._thinking_text.see("end")
+        self._thinking_text.configure(state="disabled")
+
+    def append_answer(self, text: str) -> None:
+        """Append streamed answer text (call on Tk main thread)."""
+        if not isinstance(text, str) or not text:
+            return
+        self._answer_text.configure(state="normal")
+        self._answer_text.insert("end", text)
+        self._answer_text.see("end")
+        self._answer_text.configure(state="disabled")
+
+    def handle_stream_event(self, kind: str, text: str) -> None:
+        """Handle a single stream event (call on Tk main thread)."""
+        k = (kind or "").strip().lower()
+        if k == "reset":
+            self.reset_stream()
+            return
+        if k == "reasoning":
+            self.append_thinking(text)
+            return
+        if k == "content":
+            self.append_answer(text)
+            return
 
     def apply_state(self, state: LLMPanelState) -> None:
         """Apply a full state update (call on Tk main thread)."""
