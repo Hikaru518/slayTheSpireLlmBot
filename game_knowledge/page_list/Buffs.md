@@ -1,0 +1,74 @@
+# Buffs
+
+- A Thousand Cuts: https://slay-the-spire.fandom.com/wiki/A_Thousand_Cuts
+- Accuracy: https://slay-the-spire.fandom.com/wiki/Accuracy
+- Amplify: https://slay-the-spire.fandom.com/wiki/Amplify
+- Artifact: https://slay-the-spire.fandom.com/wiki/Artifact
+- Battle Hymn: https://slay-the-spire.fandom.com/wiki/Battle_Hymn
+- Berserk: https://slay-the-spire.fandom.com/wiki/Berserk
+- Blur: https://slay-the-spire.fandom.com/wiki/Blur
+- Buffer: https://slay-the-spire.fandom.com/wiki/Buffer
+- Burst: https://slay-the-spire.fandom.com/wiki/Burst
+- Combust: https://slay-the-spire.fandom.com/wiki/Combust
+- Corruption: https://slay-the-spire.fandom.com/wiki/Corruption
+- Creative AI: https://slay-the-spire.fandom.com/wiki/Creative_AI
+- Dark Embrace: https://slay-the-spire.fandom.com/wiki/Dark_Embrace
+- Demon Form: https://slay-the-spire.fandom.com/wiki/Demon_Form
+- Deva Form: https://slay-the-spire.fandom.com/wiki/Deva_Form
+- Devotion: https://slay-the-spire.fandom.com/wiki/Devotion
+- Dexterity: https://slay-the-spire.fandom.com/wiki/Dexterity
+- Double Tap: https://slay-the-spire.fandom.com/wiki/Double_Tap
+- Draw Card: https://slay-the-spire.fandom.com/wiki/Draw_Card
+- Echo Form: https://slay-the-spire.fandom.com/wiki/Echo_Form
+- Electrodynamics: https://slay-the-spire.fandom.com/wiki/Electrodynamics
+- Energized: https://slay-the-spire.fandom.com/wiki/Energized
+- Envenom: https://slay-the-spire.fandom.com/wiki/Envenom
+- Establishment: https://slay-the-spire.fandom.com/wiki/Establishment
+- Evolve: https://slay-the-spire.fandom.com/wiki/Evolve
+- Feel No Pain: https://slay-the-spire.fandom.com/wiki/Feel_No_Pain
+- Fire Breathing: https://slay-the-spire.fandom.com/wiki/Fire_Breathing
+- Flame Barrier: https://slay-the-spire.fandom.com/wiki/Flame_Barrier
+- Focus: https://slay-the-spire.fandom.com/wiki/Focus
+- Foresight: https://slay-the-spire.fandom.com/wiki/Foresight
+- Heatsinks: https://slay-the-spire.fandom.com/wiki/Heatsinks
+- Hello World: https://slay-the-spire.fandom.com/wiki/Hello_World
+- Infinite Blades: https://slay-the-spire.fandom.com/wiki/Infinite_Blades
+- Intangible: https://slay-the-spire.fandom.com/wiki/Intangible
+- Juggernaut: https://slay-the-spire.fandom.com/wiki/Juggernaut
+- Like Water: https://slay-the-spire.fandom.com/wiki/Like_Water
+- Loop: https://slay-the-spire.fandom.com/wiki/Loop
+- Machine Learning: https://slay-the-spire.fandom.com/wiki/Machine_Learning
+- Magnetism: https://slay-the-spire.fandom.com/wiki/Magnetism
+- Malleable: https://slay-the-spire.fandom.com/wiki/Malleable
+- Mantra: https://slay-the-spire.fandom.com/wiki/Mantra
+- Master Reality: https://slay-the-spire.fandom.com/wiki/Master_Reality
+- Mayhem: https://slay-the-spire.fandom.com/wiki/Mayhem
+- Mental Fortress: https://slay-the-spire.fandom.com/wiki/Mental_Fortress
+- Metallicize: https://slay-the-spire.fandom.com/wiki/Metallicize
+- Minion: https://slay-the-spire.fandom.com/wiki/Minion
+- Next Turn Block: https://slay-the-spire.fandom.com/wiki/Next_Turn_Block
+- Nightmare: https://slay-the-spire.fandom.com/wiki/Nightmare
+- Nirvana: https://slay-the-spire.fandom.com/wiki/Nirvana
+- Noxious Fumes: https://slay-the-spire.fandom.com/wiki/Noxious_Fumes
+- Omega: https://slay-the-spire.fandom.com/wiki/Omega
+- Panache: https://slay-the-spire.fandom.com/wiki/Panache
+- Phantasmal Killer: https://slay-the-spire.fandom.com/wiki/Phantasmal_Killer
+- Plated Armor: https://slay-the-spire.fandom.com/wiki/Plated_Armor
+- Potions: https://slay-the-spire.fandom.com/wiki/Potions
+- Rage: https://slay-the-spire.fandom.com/wiki/Rage
+- Regenerate: https://slay-the-spire.fandom.com/wiki/Regenerate
+- Regeneration: https://slay-the-spire.fandom.com/wiki/Regeneration
+- Ritual: https://slay-the-spire.fandom.com/wiki/Ritual
+- Rupture: https://slay-the-spire.fandom.com/wiki/Rupture
+- Rushdown: https://slay-the-spire.fandom.com/wiki/Rushdown
+- Sadistic Nature: https://slay-the-spire.fandom.com/wiki/Sadistic_Nature
+- Self Repair: https://slay-the-spire.fandom.com/wiki/Self_Repair
+- Split: https://slay-the-spire.fandom.com/wiki/Split
+- Static Discharge: https://slay-the-spire.fandom.com/wiki/Static_Discharge
+- Strength: https://slay-the-spire.fandom.com/wiki/Strength
+- Study: https://slay-the-spire.fandom.com/wiki/Study
+- The Bomb: https://slay-the-spire.fandom.com/wiki/The_Bomb
+- Thorns: https://slay-the-spire.fandom.com/wiki/Thorns
+- Tools of the Trade: https://slay-the-spire.fandom.com/wiki/Tools_of_the_Trade
+- Vigor: https://slay-the-spire.fandom.com/wiki/Vigor
+- Well-Laid Plans: https://slay-the-spire.fandom.com/wiki/Well-Laid_Plans
