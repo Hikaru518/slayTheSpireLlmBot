@@ -152,6 +152,10 @@ class MainWindow(tk.Tk):
         """Set the suggestion generator instance (called by gui_app.py)."""
         self._suggestion_generator = generator
         if generator is None:
+            try:
+                self._llm_panel.handle_stream_event("reset", "")
+            except Exception:
+                pass
             self._llm_panel.apply_state(
                 LLMPanelState(
                     action=self._last_suggested_action,
@@ -214,6 +218,12 @@ class MainWindow(tk.Tk):
             )
             return
 
+        # Clear previous stream output immediately on user-triggered refresh.
+        try:
+            self._llm_panel.handle_stream_event("reset", "")
+        except Exception:
+            pass
+
         # Render prompt synchronously and display it in the tab
         try:
             prompt = self._suggestion_generator.render_prompt(self._current_state)
@@ -233,6 +243,7 @@ class MainWindow(tk.Tk):
                     status_kind="loading",
                     can_refresh=False,
                     can_use=False,
+                    reason="",
                 )
             else:
                 self._llm_panel.set_status(

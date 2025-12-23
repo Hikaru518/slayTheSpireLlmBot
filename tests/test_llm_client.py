@@ -49,6 +49,23 @@ class FakeResponse:
         return self._json_data
 
 
+class FakeStreamResponse:
+    """Minimal streaming fake response (SSE via iter_lines)."""
+
+    def __init__(self, *, status_code: int, lines: list[str]):
+        self.status_code = status_code
+        self._lines = lines
+        self.text = ""
+
+    def iter_lines(self, decode_unicode: bool = False) -> Any:
+        # Our client uses decode_unicode=True.
+        for line in self._lines:
+            yield line if decode_unicode else line.encode("utf-8")
+
+    def json(self) -> Any:
+        raise ValueError("streaming response has no JSON body")
+
+
 class TestLLMFactory:
     def test_factory_returns_deepseek_client(self) -> None:
         """Test 1: Factory returns DeepSeekClient when provider=deepseek."""
@@ -146,6 +163,35 @@ class TestDeepSeekClient:
         assert action == "WAIT"
         assert reason == "Keep going."
         assert "THOUGHTS" not in reason
+
+    def test_streaming_emits_reasoning_and_content(
+        self, monkeypatch: "MonkeyPatch"
+    ) -> None:
+        """Streaming mode: emits deltas and still returns the parsed (action, reason)."""
+
+        events: list[tuple[str, str]] = []
+
+        def handler(kind: str, text: str) -> None:
+            events.append((kind, text))
+
+        sse_lines = [
+            'data: {"choices":[{"delta":{"reasoning_content":"I should play safe. "}}]}',
+            'data: {"choices":[{"delta":{"content":"{\\"action\\":\\"WAIT\\",\\"reason\\":\\"Keep going.\\"}"}}]}',
+            "data: [DONE]",
+        ]
+
+        def fake_post(*args: Any, **kwargs: Any) -> FakeStreamResponse:
+            assert kwargs.get("stream") is True
+            return FakeStreamResponse(status_code=200, lines=sse_lines)
+
+        monkeypatch.setattr("llm_client.requests.post", fake_post)
+
+        client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
+        action, reason = client.generate_suggestion("prompt", stream_handler=handler)
+        assert action == "WAIT"
+        assert reason == "Keep going."
+        assert any(k == "reasoning" and "play safe" in t for k, t in events)
+        assert any(k == "content" and "Keep going" in t for k, t in events)
 
     def test_timeout_returns_wait(self, monkeypatch: "MonkeyPatch") -> None:
         """Test 5: requests timeout returns WAIT with a readable reason."""

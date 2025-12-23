@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 def run_gui() -> None:
     # Queue for Logs panel (T11)
     log_queue: queue.Queue[str] = queue.Queue()
+    # Queue for LLM streaming output displayed in the LLM suggestion panel.
+    llm_stream_queue: queue.Queue[tuple[str, str]] = queue.Queue()
 
     # Configure logging: stderr + file + GUI queue.
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.DEBUG, log_queue=log_queue)
@@ -73,11 +75,20 @@ def run_gui() -> None:
             llm_cfg = get_llm_config()
             if llm_cfg.api_key:
                 client = create_llm_client(llm_cfg)
+
+                def on_llm_stream(kind: str, text: str) -> None:
+                    # Called from background LLM worker thread; must be thread-safe and non-blocking.
+                    try:
+                        llm_stream_queue.put_nowait((kind, text))
+                    except Exception:
+                        pass
+
                 suggestion_generator = SuggestionGenerator(
                     prompt_engine=PromptEngine(),
                     llm_client=client,
                     knowledge_base=kb,
                     min_interval_seconds=1.0,
+                    stream_handler=on_llm_stream,
                 )
                 window.set_suggestion_generator(suggestion_generator)
                 logger.info("LLM suggestion generator enabled (manual trigger via Refresh).")
@@ -158,6 +169,48 @@ def run_gui() -> None:
         window.poll_suggestion_future()
         window.after(100, poll_suggestion_future)
 
+    def poll_llm_stream_queue() -> None:
+        """Consume streaming LLM output and update the LLM panel (Tk main thread)."""
+        reset = False
+        thinking_parts: list[str] = []
+        answer_parts: list[str] = []
+
+        try:
+            for _ in range(200):
+                kind, text = llm_stream_queue.get_nowait()
+                k = (kind or "").strip().lower()
+                if k == "reset":
+                    reset = True
+                    thinking_parts.clear()
+                    answer_parts.clear()
+                    continue
+                if k == "reasoning":
+                    if isinstance(text, str) and text:
+                        thinking_parts.append(text)
+                    continue
+                if k == "content":
+                    if isinstance(text, str) and text:
+                        answer_parts.append(text)
+                    continue
+        except queue.Empty:
+            pass
+        except Exception:
+            logger.exception("Unexpected error while consuming llm stream queue")
+
+        try:
+            if reset:
+                window._llm_panel.handle_stream_event("reset", "")
+            if thinking_parts:
+                window._llm_panel.handle_stream_event(
+                    "reasoning", "".join(thinking_parts)
+                )
+            if answer_parts:
+                window._llm_panel.handle_stream_event("content", "".join(answer_parts))
+        except Exception:
+            logger.exception("Failed to update LLM streaming UI")
+
+        window.after(50, poll_llm_stream_queue)
+
     def poll_state_queue() -> None:
         latest: dict[str, Any] | None = None
 
@@ -227,6 +280,7 @@ def run_gui() -> None:
     window.after(100, poll_log_queue)
     window.after(100, poll_state_queue)
     window.after(100, poll_suggestion_future)
+    window.after(50, poll_llm_stream_queue)
 
     window.mainloop()
 

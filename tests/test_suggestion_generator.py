@@ -43,7 +43,7 @@ class FakeLLMClient:
         self.gate = gate
         self.calls: list[str] = []
 
-    def generate_suggestion(self, prompt: str) -> tuple[str, str]:
+    def generate_suggestion(self, prompt: str, **_kwargs: Any) -> tuple[str, str]:
         self.calls.append(prompt)
         if self.gate is not None:
             # Block until released (lets us test cancellation/invalidation deterministically).
