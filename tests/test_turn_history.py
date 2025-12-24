@@ -45,4 +45,35 @@ class TestTurnHistoryBuffer:
         buf.reset_if_turn_changed(s2)
         assert buf.to_list() == []
 
+    def test_append_suggestion_enriches_play_with_card_meta(self) -> None:
+        buf = TurnHistoryBuffer(max_entries=5)
+        state = {
+            "game_state": {
+                "combat_state": {
+                    "turn": 1,
+                    "hand": [
+                        {"name": "Strike", "uuid": "u1"},
+                        {"name": "Bash", "uuid": "u2"},
+                    ],
+                }
+            }
+        }
+        buf.reset_if_turn_changed(state)
+        buf.append_suggestion("PLAY 2", "do bash", state)
+        out = buf.to_list()
+        assert len(out) == 1
+        assert out[0]["action"] == "PLAY 2"
+        assert out[0]["reason"] == "do bash"
+        assert out[0]["card"] == {"index": 2, "name": "Bash", "uuid": "u2"}
+
+    def test_append_suggestion_non_play_has_no_card_meta(self) -> None:
+        buf = TurnHistoryBuffer(max_entries=5)
+        state = {"game_state": {"combat_state": {"turn": 1, "hand": []}}}
+        buf.reset_if_turn_changed(state)
+        buf.append_suggestion("END", "end turn", state)
+        out = buf.to_list()
+        assert len(out) == 1
+        assert out[0]["action"] == "END"
+        assert "card" not in out[0]
+
 

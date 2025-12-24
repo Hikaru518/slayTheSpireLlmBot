@@ -173,7 +173,6 @@ def run_gui() -> None:
         """Consume streaming LLM output and update the LLM panel (Tk main thread)."""
         reset = False
         thinking_parts: list[str] = []
-        answer_parts: list[str] = []
 
         try:
             for _ in range(200):
@@ -182,15 +181,10 @@ def run_gui() -> None:
                 if k == "reset":
                     reset = True
                     thinking_parts.clear()
-                    answer_parts.clear()
                     continue
                 if k == "reasoning":
                     if isinstance(text, str) and text:
                         thinking_parts.append(text)
-                    continue
-                if k == "content":
-                    if isinstance(text, str) and text:
-                        answer_parts.append(text)
                     continue
         except queue.Empty:
             pass
@@ -204,8 +198,6 @@ def run_gui() -> None:
                 window._llm_panel.handle_stream_event(
                     "reasoning", "".join(thinking_parts)
                 )
-            if answer_parts:
-                window._llm_panel.handle_stream_event("content", "".join(answer_parts))
         except Exception:
             logger.exception("Failed to update LLM streaming UI")
 

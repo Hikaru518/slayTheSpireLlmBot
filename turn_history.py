@@ -17,6 +17,9 @@ from typing import Any
 def _safe_dict(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
+def _safe_list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else []
+
 
 def _extract_turn_number(state: dict[str, Any]) -> int | None:
     """Best-effort turn extraction.
@@ -42,13 +45,57 @@ Some CommunicationMod payloads/logs differ; this keeps behavior robust.
     return None
 
 
+def _parse_play_card_meta(action: Any, state: dict[str, Any]) -> dict[str, Any] | None:
+    """Best-effort parse PLAY <CardIndex> from action and resolve to {index,name,uuid}.
+
+    Notes:
+    - CardIndex is 1-based in this project's command spec; special case: 0 means the 10th card.
+    - We resolve the card against the *current state's* combat_state.hand at the moment we append.
+    """
+    if not isinstance(action, str):
+        return None
+    parts = action.strip().split()
+    if len(parts) < 2:
+        return None
+    if parts[0].strip().lower() != "play":
+        return None
+
+    try:
+        raw_idx = int(parts[1])
+    except Exception:
+        return None
+
+    # Spec: 0 means 10th card.
+    idx = 10 if raw_idx == 0 else raw_idx
+    if idx <= 0:
+        return None
+
+    gs = _safe_dict(state.get("game_state"))
+    cs = _safe_dict(gs.get("combat_state"))
+    hand = _safe_list(cs.get("hand"))
+    if len(hand) < idx:
+        return None
+    card = hand[idx - 1]
+    if not isinstance(card, dict):
+        return None
+
+    name = card.get("name")
+    uuid = card.get("uuid")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if not isinstance(uuid, str) or not uuid.strip():
+        return None
+
+    return {"index": idx, "name": name.strip(), "uuid": uuid.strip()}
+
+
 @dataclass
 class TurnHistoryBuffer:
     """A per-turn rolling buffer of {action, reason} entries."""
 
     max_entries: int = 5
     _turn: int | None = None
-    _entries: deque[dict[str, str]] = field(default_factory=deque)
+    _entries: deque[dict[str, Any]] = field(default_factory=deque)
 
     def reset_if_turn_changed(self, state: dict[str, Any]) -> None:
         new_turn = _extract_turn_number(state)
@@ -70,7 +117,19 @@ class TurnHistoryBuffer:
         while len(self._entries) > int(self.max_entries):
             self._entries.popleft()
 
-    def to_list(self) -> list[dict[str, str]]:
+    def append_suggestion(self, action: Any, reason: Any, state: dict[str, Any]) -> None:
+        """Append an LLM suggestion entry, enriching PLAY with card name+uuid."""
+        a = str(action).strip() if action is not None else ""
+        r = str(reason).strip() if reason is not None else ""
+        entry: dict[str, Any] = {"action": a, "reason": r}
+        meta = _parse_play_card_meta(a, state)
+        if meta is not None:
+            entry["card"] = meta
+        self._entries.append(entry)
+        while len(self._entries) > int(self.max_entries):
+            self._entries.popleft()
+
+    def to_list(self) -> list[dict[str, Any]]:
         return list(self._entries)
 
 
