@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 
 from knowledge_base import KnowledgeBase
 from state_store import extract_prompt_entities
+from turn_history import TurnHistoryBuffer
 
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,9 @@ class SuggestionGenerator:
         self._generation_id = 0
         self._last_submit_ts = 0.0
 
+        # Per-combat per-turn prompt history (LLM suggestions only).
+        self._combat_turn_history = TurnHistoryBuffer(max_entries=5)
+
     def _emit_stream(self, gen_id: int, kind: str, text: str) -> None:
         """Emit a stream event iff this generation is still current."""
         if self.stream_handler is None:
@@ -242,10 +246,19 @@ class SuggestionGenerator:
                         ),
                     )
 
+            runtime: dict[str, Any] = {}
+            if scene_type == "COMBAT":
+                with self._lock:
+                    self._combat_turn_history.reset_if_turn_changed(state)
+                    runtime = {
+                        "history_commands": self._combat_turn_history.to_list(),
+                    }
+
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
                 state=state,
                 knowledge=knowledge_payload,
+                runtime=runtime,
             )
             return prompt
         except Exception as e:
@@ -376,10 +389,19 @@ class SuggestionGenerator:
                         ),
                     )
 
+            runtime: dict[str, Any] = {}
+            if scene_type == "COMBAT":
+                with self._lock:
+                    self._combat_turn_history.reset_if_turn_changed(state)
+                    runtime = {
+                        "history_commands": self._combat_turn_history.to_list(),
+                    }
+
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
                 state=state,
                 knowledge=knowledge_payload,
+                runtime=runtime,
             )
 
             logger.info(
@@ -415,17 +437,26 @@ class SuggestionGenerator:
         if not isinstance(action, str) or not action.strip():
             return "WAIT", "LLM returned empty action."
 
+        action_out = action.strip()
+        reason_out = reason.strip() if isinstance(reason, str) else str(reason)
+
+        # Record COMBAT-only per-turn suggestion history (same turn).
+        if scene_type == "COMBAT":
+            with self._lock:
+                # Guard again in case generation id changed after validation.
+                if gen_id == self._generation_id:
+                    self._combat_turn_history.reset_if_turn_changed(state)
+                    self._combat_turn_history.append(action_out, reason_out)
+
         logger.info(
             "LLM suggestion result (scene_type=%s, gen_id=%s): action=%s reason=%s",
             scene_type,
             gen_id,
-            action.strip(),
-            reason,
+            action_out,
+            reason_out,
         )
 
-        return action.strip(), (
-            reason.strip() if isinstance(reason, str) else str(reason)
-        )
+        return action_out, reason_out
 
 
 __all__ = ["SuggestionGenerator"]
