@@ -35,6 +35,9 @@ POTION:
 - If the potion does NOT require a target, use POTION <use|discard> <PotionSlot> (omit TargetIndex).
 - You can see whether the potion requires a target in the potion's 'requires_target' field.
 
+NOTE:
+- If you see monster with HP <= 0 in the list. It means they are dead and inactive (unless stated). It is not an error.
+
 {{var:gameplay_knowledge_block}}
 
 

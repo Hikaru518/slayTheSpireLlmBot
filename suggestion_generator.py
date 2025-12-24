@@ -80,7 +80,9 @@ def _dedup_preserve_case(names: list[str]) -> list[str]:
     return out
 
 
-def _combat_entities_for_knowledge(state: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _combat_entities_for_knowledge(
+    state: dict[str, Any],
+) -> tuple[list[str], list[str]]:
     """Return (hand_card_names, power_names_in_combat) for COMBAT knowledge lookup."""
     game_state = _safe_dict(state.get("game_state"))
     combat_state = _safe_dict(game_state.get("combat_state"))
@@ -446,7 +448,10 @@ class SuggestionGenerator:
                 # Guard again in case generation id changed after validation.
                 if gen_id == self._generation_id:
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    self._combat_turn_history.append(action_out, reason_out)
+                    # Enrich PLAY <index> with card name+uuid from this state's hand snapshot.
+                    self._combat_turn_history.append_suggestion(
+                        action_out, reason_out, state
+                    )
 
         logger.info(
             "LLM suggestion result (scene_type=%s, gen_id=%s): action=%s reason=%s",
