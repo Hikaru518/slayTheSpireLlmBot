@@ -64,8 +64,6 @@ stderr.log
 # cursor related
 .cursor/
 
-# iteration documentation
-docs/iteration_docs/
 
 # test
 /debug
