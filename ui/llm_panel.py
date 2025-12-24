@@ -165,7 +165,7 @@ class LLMPanel(ttk.Frame):
             btn_row, text="Refresh Suggestion (r)", command=self._refresh
         )
         self._cfg_btn = ttk.Button(
-            btn_row, text="Configure LLM (c)", command=self._configure
+            btn_row, text="Configure LLM", command=self._configure
         )
 
         self._use_btn.grid(row=0, column=0, sticky="w")
@@ -331,8 +331,6 @@ class LLMPanel(ttk.Frame):
         root.bind_all("<KeyPress-U>", _wrap(self._use))
         root.bind_all("<KeyPress-r>", _wrap(self._refresh))
         root.bind_all("<KeyPress-R>", _wrap(self._refresh))
-        root.bind_all("<KeyPress-c>", _wrap(self._configure))
-        root.bind_all("<KeyPress-C>", _wrap(self._configure))
 
     def _use(self) -> None:
         if self._use_btn.cget("state") == "disabled":
