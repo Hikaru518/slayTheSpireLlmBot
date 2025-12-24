@@ -45,6 +45,23 @@ class TestPromptEngine:
             "game_knowledge/gameplay/Debuff.md"
         )
 
+    def test_combat_includes_history_command_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="COMBAT",
+            state={},
+            knowledge={},
+            runtime={
+                "history_commands": [
+                    {"action": "PLAY 1", "reason": "try strike"},
+                    {"action": "END", "reason": "no good plays"},
+                ]
+            },
+        )
+        assert "history_command" in prompt
+        # JSON list (compact)
+        assert '[{"action":"PLAY 1","reason":"try strike"},{"action":"END","reason":"no good plays"}]' in prompt
+
     def test_prompt_max_tokens_guardrail(self) -> None:
         engine = PromptEngine(prompt_max_tokens=10)
         with pytest.raises(ValueError):

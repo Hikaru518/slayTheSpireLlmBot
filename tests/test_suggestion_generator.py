@@ -25,12 +25,17 @@ from suggestion_generator import SuggestionGenerator
 
 class FakePromptEngine:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        self.calls: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
 
     def render(
-        self, scene_type: str, state: dict[str, Any], knowledge: dict[str, Any]
+        self,
+        scene_type: str,
+        state: dict[str, Any],
+        knowledge: dict[str, Any],
+        *,
+        runtime: dict[str, Any] | None = None,
     ) -> str:
-        self.calls.append((scene_type, state, knowledge))
+        self.calls.append((scene_type, state, knowledge, runtime or {}))
         return f"scene={scene_type}"
 
 

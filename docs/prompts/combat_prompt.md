@@ -1,14 +1,20 @@
 ## Combat Prompt (Draft v0)
 
-> Status: **Draft v0** (contains **Proposed/TBD** items pending review)
+> Status: **Draft v0**（部分内容已在代码中落地；其余仍包含 **Proposed/TBD** 项待进一步迭代）
 >
-> Scope: **COMBAT scene prompt design** only. **No code changes** in this document.
+> Scope: **COMBAT scene prompt design** + **与实现一致的落地说明**（便于后续维护与扩展）。
 
 ---
 
 ### 1. 背景与参考
 
-- **当前战斗 prompt 示例**：`slayTheSpireLlmBot/debug/current_prompt/battle_prompt.md`
+- **当前战斗 prompt 获取方式（实现一致）**：
+  - GUI：在界面中查看当前渲染的 prompt（`SuggestionGenerator.render_prompt()`）
+  - 日志：`suggestion_generator.py` 会输出完整 prompt（`LLM prompt ...`）
+- **运行时模板文件（实现一致）**：
+  - COMBAT static：`prompts/combat/static_instructions.md`
+  - COMBAT history：`prompts/combat/history_command.md`
+  - shared static（非 COMBAT 场景）：`prompts/shared/static_instructions.md`
 - **参考项目总结**：`slayTheSpireLlmBot/docs/reference_projects/SlayTheSpireSummary.md`（重点参考其 **3.4 提示词设计与场景分析**）
 - **命令规范（权威）**：`CommunicationMod/docs/API_REFERENCE.md`
 
@@ -20,6 +26,13 @@
 - **操作指导明确**：对可执行动作给出严格格式与索引约束，减少无效输出。
 - **减少无关信息**：只提供决策所需上下文，避免把大块原始状态（raw json）直接塞进 prompt。
 - **强约束输出**：用结构化格式输出，降低解析风险与多余文本。
+
+#### 1.2 模板加载与拼装（实现说明）
+
+当前实现使用文件化模板（位于项目根目录 `prompts/`），由 `prompt_engine.py` 负责加载/缓存，并支持：
+
+- `{{include: relative/path/to/file.md}}`：包含其它模板片段（相对路径以“当前文件目录”为基准）
+- `{{var:name}}`：运行时变量替换（例如 COMBAT 的 `{{var:gameplay_knowledge_block}}`、`{{var:history_commands_json}}`）
 
 ---
 
@@ -34,7 +47,7 @@
 
 #### 2.2 非目标（Non-goals）
 
-- **不修改任何代码**：本文件只定义 prompt 设计与字段规范，落地实现后续再做。
+- **不在本文档中描述 UI/线程/网络等实现细节**：代码实现以 `prompt_engine.py` / `suggestion_generator.py` 为准。
 - **不改变通信协议/命令语义**：命令语义以 `CommunicationMod/docs/API_REFERENCE.md` 为准。
 - **不在战斗 prompt 中做流派构筑决策**：选牌/商店/休息点等场景再引入构筑知识。
 
@@ -106,6 +119,19 @@ v1 中 `powers` 使用结构化列表传输（见 5.3）。关于描述字段：
   - 敌人 powers：来源于 `combat_state.monsters[*].powers`
 - 不需要提供“全量 powerlist”的 description（避免无关内容）。
 - 若某个 power 在 knowledge base 中未知，则允许仅传 `name/amount`，不提供 `description`。
+
+#### 3.7 Final（v1 新增）：history_command（同一 turn 的最近操作）
+
+为减少同一回合内重复试错导致的“失忆”，在 COMBAT prompt 中新增 `history_command` 区块：
+
+- **内容**：仅记录 **LLM 建议** 的最终输出（`action` + `reason`）
+- **窗口**：只保留 **最近 5 条**
+- **清空规则**：当 **turn 发生变化**时清空（实现上会 best-effort 读取 `game_state.turn` 或 `game_state.combat_state.turn`）
+- **格式**：JSON 列表（例如）：
+
+```json
+[{"action":"PLAY 1","reason":"..."}]
+```
 
 ---
 
@@ -183,6 +209,13 @@ COMBAT guidance:
 #### 5.3 Dynamic Context（结构与字段）
 
 ```yaml
+history_command:
+  # v1 Final:
+  # - json list, latest 5 suggestions within the same turn
+  # - each entry: {action, reason}
+  # - cleared when turn changes
+  <json list>
+
 scene: COMBAT
 screen_type: <string>
 ready_for_command: <bool>
