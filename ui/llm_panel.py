@@ -51,12 +51,14 @@ class LLMPanel(ttk.Frame):
         *,
         on_use: Callable[[], None] | None = None,
         on_refresh: Callable[[], None] | None = None,
+        on_auto_run_toggle: Callable[[bool], None] | None = None,
         on_configure: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent, padding=(6, 6))
 
         self._on_use = on_use
         self._on_refresh = on_refresh
+        self._on_auto_run_toggle = on_auto_run_toggle
         self._on_configure = on_configure
 
         self._style = ttk.Style()
@@ -75,6 +77,11 @@ class LLMPanel(ttk.Frame):
         # Prefer a larger Thinking area vs Reason (2:1).
         self.rowconfigure(2, weight=2)
         self.rowconfigure(3, weight=1)
+
+        # Auto-run toggle
+        self._auto_run_enabled: bool = False
+        self._auto_run_var = tk.BooleanVar(value=False)
+        self._last_state: LLMPanelState = LLMPanelState()
 
         # Follow mode for Thinking stream:
         # - When enabled and user is at bottom, new content keeps autoscrolling to bottom.
@@ -153,6 +160,12 @@ class LLMPanel(ttk.Frame):
         btn_row.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         btn_row.columnconfigure(0, weight=1)
 
+        self._auto_run_btn = ttk.Checkbutton(
+            btn_row,
+            text="llm auto run",
+            variable=self._auto_run_var,
+            command=self._auto_run_toggled,
+        )
         self._use_btn = ttk.Button(
             btn_row, text="Use Suggestion (u)", command=self._use
         )
@@ -163,11 +176,32 @@ class LLMPanel(ttk.Frame):
             btn_row, text="Configure LLM", command=self._configure
         )
 
-        self._use_btn.grid(row=0, column=0, sticky="w")
-        self._refresh_btn.grid(row=0, column=1, sticky="w", padx=(8, 0))
-        self._cfg_btn.grid(row=0, column=2, sticky="e")
+        self._auto_run_btn.grid(row=0, column=0, sticky="w")
+        self._use_btn.grid(row=0, column=1, sticky="w", padx=(12, 0))
+        self._refresh_btn.grid(row=0, column=2, sticky="w", padx=(8, 0))
+        self._cfg_btn.grid(row=0, column=3, sticky="e")
 
         self.apply_state(LLMPanelState())
+
+    def set_auto_run_enabled(self, enabled: bool) -> None:
+        """Set auto-run toggle state (call on Tk main thread)."""
+        enabled = bool(enabled)
+        self._auto_run_enabled = enabled
+        try:
+            self._auto_run_var.set(enabled)
+        except Exception:
+            pass
+        # Re-apply the last known state so Use/Refresh are disabled while auto-run is on.
+        try:
+            self.apply_state(self._last_state)
+        except Exception:
+            pass
+
+    def _auto_run_toggled(self) -> None:
+        enabled = bool(self._auto_run_var.get())
+        self._auto_run_enabled = enabled
+        if self._on_auto_run_toggle is not None:
+            self._on_auto_run_toggle(enabled)
 
     def _thinking_is_at_bottom(self) -> bool:
         """Best-effort check if Thinking view is currently scrolled to bottom."""
@@ -223,6 +257,7 @@ class LLMPanel(ttk.Frame):
 
     def apply_state(self, state: LLMPanelState) -> None:
         """Apply a full state update (call on Tk main thread)."""
+        self._last_state = state
         action_line = (
             f"Suggested action: {state.action}"
             if state.action
@@ -245,10 +280,13 @@ class LLMPanel(ttk.Frame):
         else:
             self._status_label.configure(style="TLabel")
 
-        self._use_btn.configure(state=("normal" if state.can_use else "disabled"))
-        self._refresh_btn.configure(
-            state=("normal" if state.can_refresh else "disabled")
-        )
+        # While auto-run is enabled, user must not manually Use/Refresh.
+        # Auto-run itself can still send commands through MainWindow.
+        can_use = bool(state.can_use) and (not self._auto_run_enabled)
+        can_refresh = bool(state.can_refresh) and (not self._auto_run_enabled)
+
+        self._use_btn.configure(state=("normal" if can_use else "disabled"))
+        self._refresh_btn.configure(state=("normal" if can_refresh else "disabled"))
         self._cfg_btn.configure(state=("normal" if state.can_configure else "disabled"))
 
     def update_suggestion(self, action: str, reason: str) -> None:
