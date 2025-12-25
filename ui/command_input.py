@@ -104,6 +104,18 @@ class CommandInputView(ttk.Frame):
             except Exception:
                 logger.exception("Failed to notify command history update")
 
+    def set_enabled(self, enabled: bool) -> None:
+        """Enable/disable manual command entry (call on Tk main thread)."""
+        enabled = bool(enabled)
+        try:
+            self._entry.configure(state=("normal" if enabled else "disabled"))
+        except Exception:
+            pass
+        try:
+            self._send_btn.configure(state=("normal" if enabled else "disabled"))
+        except Exception:
+            pass
+
     @property
     def entry_widget(self) -> ttk.Entry:
         """Expose the underlying Entry widget (used for hotkey focus checks)."""

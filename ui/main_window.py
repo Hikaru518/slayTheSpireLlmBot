@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 import logging
+import time
 import tkinter as tk
 from tkinter import ttk
 from typing import Any
@@ -91,6 +92,7 @@ class MainWindow(tk.Tk):
             self.llm_panel,
             on_use=self._on_use_suggestion_clicked,
             on_refresh=self._on_refresh_suggestion_clicked,
+            on_auto_run_toggle=self._on_auto_run_toggled,
             on_configure=self._on_configure_llm_clicked,
         )
         self._llm_panel.grid(row=0, column=0, sticky="ew")
@@ -101,6 +103,13 @@ class MainWindow(tk.Tk):
         self._suggestion_future: Future[tuple[str, str]] | None = None
         self._last_suggested_action: str = ""
         self._llm_configure_callback: Any = None
+
+        # Auto-run state machine (GUI-only, runs on Tk main thread)
+        self._auto_run_enabled: bool = False
+        self._auto_run_phase: str = "idle"  # idle|waiting_suggestion|waiting_next_state
+        self._auto_run_waiting_since: float | None = None
+        self._auto_run_timeout_seconds: float = 10.0
+        self._state_seq: int = 0
 
         # Bottom command input
         self.command_input_frame = ttk.LabelFrame(
@@ -178,6 +187,9 @@ class MainWindow(tk.Tk):
     def set_current_state(self, state: dict[str, Any] | None) -> None:
         """Update the current state (called by gui_app.py on state updates)."""
         self._current_state = state
+        # Increment state sequence only when we actually receive a state dict.
+        if state is not None:
+            self._state_seq += 1
         if state is None:
             self._llm_panel.set_status(
                 status_text="LLM: waiting for state",
@@ -193,6 +205,128 @@ class MainWindow(tk.Tk):
                 can_refresh=self._suggestion_generator is not None,
                 can_use=bool(self._last_suggested_action),
             )
+
+        # Auto-run progression hooks.
+        self._auto_run_on_state_update(state)
+
+    def _on_auto_run_toggled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        self._auto_run_enabled = enabled
+        self._llm_panel.set_auto_run_enabled(enabled)
+        # While auto-run is ON, user must not manually send commands.
+        try:
+            self.command_input.set_enabled(not enabled)
+        except Exception:
+            pass
+
+        if enabled:
+            # Reset state machine and attempt to start immediately if possible.
+            self._auto_run_phase = "idle"
+            self._auto_run_waiting_since = None
+            self._llm_panel.set_status(
+                status_text="Auto-run: ON",
+                status_kind="ok",
+                can_refresh=False,
+                can_use=False,
+            )
+            self._auto_run_on_state_update(self._current_state)
+        else:
+            # User turned it off: reset state.
+            self._auto_run_phase = "idle"
+            self._auto_run_waiting_since = None
+            # Restore normal panel status based on current state (without synthesizing a new state).
+            if self._current_state is None:
+                self._llm_panel.set_status(
+                    status_text="LLM: waiting for state",
+                    status_kind="idle",
+                    can_refresh=False,
+                    can_use=bool(self._last_suggested_action),
+                )
+            else:
+                self._llm_panel.set_status(
+                    status_text="LLM: ready",
+                    status_kind="ok"
+                    if self._suggestion_generator is not None
+                    else "disabled",
+                    can_refresh=self._suggestion_generator is not None,
+                    can_use=bool(self._last_suggested_action),
+                )
+
+    def _stop_auto_run(self, reason: str) -> None:
+        """Stop auto-run programmatically (timeout / not in_game)."""
+        if not self._auto_run_enabled:
+            return
+        self._auto_run_enabled = False
+        self._auto_run_phase = "idle"
+        self._auto_run_waiting_since = None
+
+        # Best-effort cancel any in-flight generation.
+        try:
+            if self._suggestion_generator is not None:
+                self._suggestion_generator.cancel_inflight()
+        except Exception:
+            pass
+
+        # Update UI controls.
+        try:
+            self._llm_panel.set_auto_run_enabled(False)
+        except Exception:
+            pass
+        try:
+            self.command_input.set_enabled(True)
+        except Exception:
+            pass
+
+        # Show stop reason in the panel (user can now manually interact again).
+        try:
+            self._llm_panel.set_status(
+                status_text="Auto-run: OFF",
+                status_kind="idle",
+                can_refresh=self._suggestion_generator is not None and self._current_state is not None,
+                can_use=bool(self._last_suggested_action),
+                reason=reason,
+            )
+        except Exception:
+            pass
+
+    def _auto_run_on_state_update(self, state: dict[str, Any] | None) -> None:
+        """Advance auto-run state machine on each new state."""
+        if not self._auto_run_enabled:
+            return
+        if state is None:
+            # Can't do anything without state.
+            return
+
+        # Stop immediately if we are not in-game.
+        if state.get("in_game") is not True:
+            self._stop_auto_run("in_game is false (left game)")
+            return
+
+        # If we were waiting for next state, any new state clears that wait.
+        if self._auto_run_phase == "waiting_next_state":
+            self._auto_run_phase = "idle"
+            self._auto_run_waiting_since = None
+
+        # If already generating, do not start another.
+        if self._auto_run_phase == "waiting_suggestion":
+            return
+
+        # Only act when the mod says it is ready for a command.
+        if state.get("ready_for_command") is not True:
+            return
+
+        # Auto-run requires an LLM generator to be configured.
+        if self._suggestion_generator is None:
+            self._stop_auto_run("LLM not configured (cannot auto-run)")
+            return
+
+        # Request a suggestion for the current state.
+        self._auto_run_phase = "waiting_suggestion"
+        self._on_refresh_suggestion_clicked()
+
+        # If no future was created (trigger skipped), go back to idle and wait for next state.
+        if self._suggestion_future is None:
+            self._auto_run_phase = "idle"
 
     def set_llm_configure_callback(self, callback: Any) -> None:
         """Set callback invoked when user clicks Configure LLM..."""
@@ -269,28 +403,64 @@ class MainWindow(tk.Tk):
                 try:
                     action, reason = self._suggestion_future.result(timeout=0)
                     self.update_llm_suggestion(action, reason)
+
+                    # Auto-run: when suggestion completes, send it automatically.
+                    if self._auto_run_enabled and self._auto_run_phase == "waiting_suggestion":
+                        cmd = (action or "").strip()
+                        if cmd:
+                            try:
+                                self.command_input.send_command_text(cmd)
+                                self._auto_run_phase = "waiting_next_state"
+                                self._auto_run_waiting_since = time.time()
+                                self._llm_panel.set_status(
+                                    status_text="Auto-run: waiting for next state...",
+                                    status_kind="loading",
+                                    can_refresh=False,
+                                    can_use=False,
+                                )
+                            except Exception as e:
+                                self._stop_auto_run(f"Failed to send command: {e}")
+                        else:
+                            # Nothing to send; return to idle and wait for next state.
+                            self._auto_run_phase = "idle"
                 except Exception as e:
-                    self._llm_panel.set_status(
-                        status_text="LLM: error",
-                        status_kind="error",
-                        can_refresh=True,
-                        can_use=bool(self._last_suggested_action),
-                        reason=str(e),
-                    )
+                    if self._auto_run_enabled:
+                        self._stop_auto_run(f"LLM error: {e}")
+                    else:
+                        self._llm_panel.set_status(
+                            status_text="LLM: error",
+                            status_kind="error",
+                            can_refresh=True,
+                            can_use=bool(self._last_suggested_action),
+                            reason=str(e),
+                        )
                 finally:
                     self._suggestion_future = None
-                    # Re-enable refresh if configured + has state.
-                    can_refresh = self._suggestion_generator is not None and self._current_state is not None
-                    self._llm_panel.set_status(
-                        status_text="LLM: ready"
-                        if self._suggestion_generator is not None
-                        else "LLM: not configured",
-                        status_kind="ok"
-                        if self._suggestion_generator is not None
-                        else "disabled",
-                        can_refresh=can_refresh,
-                        can_use=bool(self._last_suggested_action),
-                    )
+                    # If auto-run is active, do not override its status text/flow here.
+                    if not self._auto_run_enabled:
+                        # Re-enable refresh if configured + has state.
+                        can_refresh = (
+                            self._suggestion_generator is not None
+                            and self._current_state is not None
+                        )
+                        self._llm_panel.set_status(
+                            status_text="LLM: ready"
+                            if self._suggestion_generator is not None
+                            else "LLM: not configured",
+                            status_kind="ok"
+                            if self._suggestion_generator is not None
+                            else "disabled",
+                            can_refresh=can_refresh,
+                            can_use=bool(self._last_suggested_action),
+                        )
+
+        # Auto-run: check post-command state timeout.
+        if self._auto_run_enabled and self._auto_run_phase == "waiting_next_state":
+            since = self._auto_run_waiting_since
+            if since is not None and (time.time() - since) > self._auto_run_timeout_seconds:
+                self._stop_auto_run(
+                    f"Timed out waiting for next state ({self._auto_run_timeout_seconds:.0f}s)"
+                )
 
     def update_llm_suggestion(self, action: str, reason: str) -> None:
         """Update the LLM suggestion placeholder (call on the Tk main thread)."""
