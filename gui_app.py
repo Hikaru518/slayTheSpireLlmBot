@@ -231,6 +231,14 @@ def run_gui() -> None:
             extracted = extract_fields(latest)
             window.state_fields_view.update_fields(extracted)
 
+            # T6: Reset intent validation flag when new state arrives
+            # (allows another validation attempt after STATE retry)
+            if suggestion_generator is not None:
+                try:
+                    suggestion_generator.clear_intent_validation_failed()
+                except Exception:
+                    logger.exception("Failed to reset intent validation flag")
+
             # Update top status bar (T7).
             nonlocal connection_state, last_state_ts
             connection_state = ConnectionStatus.CONNECTED
