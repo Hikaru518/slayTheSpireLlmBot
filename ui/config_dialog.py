@@ -21,11 +21,35 @@ from llm_client import create_llm_client
 
 _PROVIDERS: list[tuple[str, LLMProvider]] = [
     ("DeepSeek", "deepseek"),
-    ("OpenAI (reserved)", "openai"),
-    ("Anthropic (reserved)", "anthropic"),
+    ("OpenAI", "openai"),
+    ("GLM (Zhipu)", "glm"),
 ]
 
 _DEEPSEEK_MODELS = ["deepseek-chat", "deepseek-reasoner"]
+_OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o"]
+_GLM_MODELS = [
+    "glm-4.7",
+    "glm-4.6",
+    "glm-4.5",
+    "glm-4.5-x",
+    "glm-4.5-air",
+    "glm-4.5-airx",
+    "glm-4-plus",
+    "glm-4-long",
+]
+
+_DEFAULT_BASE_URLS: dict[LLMProvider, str] = {
+    "deepseek": "https://api.deepseek.com/v1",
+    "openai": "https://api.openai.com/v1",
+    # GLM OpenAI-compatible base URL (see: https://docs.bigmodel.cn/cn/guide/start/model-overview)
+    "glm": "https://open.bigmodel.cn/api/paas/v4",
+}
+
+_DEFAULT_MODELS: dict[LLMProvider, str] = {
+    "deepseek": _DEEPSEEK_MODELS[0],
+    "openai": _OPENAI_MODELS[0],
+    "glm": _GLM_MODELS[0],
+}
 
 
 class ConfigDialog(tk.Toplevel):
@@ -146,7 +170,9 @@ class ConfigDialog(tk.Toplevel):
         btns.columnconfigure(0, weight=1)
 
         self._save_btn = ttk.Button(btns, text="Save", command=self._on_save)
-        self._test_save_btn = ttk.Button(btns, text="Test & Save", command=self._on_test_save)
+        self._test_save_btn = ttk.Button(
+            btns, text="Test & Save", command=self._on_test_save
+        )
         self._reset_btn = ttk.Button(
             btns, text="Reset to Defaults", command=self._on_reset
         )
@@ -179,7 +205,26 @@ class ConfigDialog(tk.Toplevel):
         return self._provider_name_to_value.get(name, "deepseek")
 
     def _on_provider_changed(self, _evt: tk.Event) -> None:
+        prev_provider = self._provider_var.get() or "deepseek"
         self._provider_var.set(self._selected_provider())
+        new_provider = self._provider_var.get() or "deepseek"
+
+        # If base_url/model still equals the previous provider defaults, auto-switch to new defaults.
+        try:
+            if self._base_url_var.get().strip() == _DEFAULT_BASE_URLS.get(  # type: ignore[arg-type]
+                prev_provider, ""
+            ):
+                self._base_url_var.set(_DEFAULT_BASE_URLS.get(new_provider, ""))
+        except Exception:
+            pass
+        try:
+            if self._model_var.get().strip() == _DEFAULT_MODELS.get(  # type: ignore[arg-type]
+                prev_provider, ""
+            ):
+                self._model_var.set(_DEFAULT_MODELS.get(new_provider, ""))
+        except Exception:
+            pass
+
         self._refresh_model_choices()
 
     def _refresh_model_choices(self) -> None:
@@ -188,6 +233,14 @@ class ConfigDialog(tk.Toplevel):
             self._model_cb.configure(values=_DEEPSEEK_MODELS)
             if self._model_var.get().strip() == "":
                 self._model_var.set(_DEEPSEEK_MODELS[0])
+        elif provider == "openai":
+            self._model_cb.configure(values=_OPENAI_MODELS)
+            if self._model_var.get().strip() == "":
+                self._model_var.set(_OPENAI_MODELS[0])
+        elif provider == "glm":
+            self._model_cb.configure(values=_GLM_MODELS)
+            if self._model_var.get().strip() == "":
+                self._model_var.set(_GLM_MODELS[0])
         else:
             # Reserved providers: allow free-form, but no official list yet.
             self._model_cb.configure(values=[])
@@ -201,7 +254,12 @@ class ConfigDialog(tk.Toplevel):
     def _set_busy(self, busy: bool, msg: str = "") -> None:
         self._busy = busy
         state = "disabled" if busy else "normal"
-        for b in (self._save_btn, self._test_save_btn, self._reset_btn, self._cancel_btn):
+        for b in (
+            self._save_btn,
+            self._test_save_btn,
+            self._reset_btn,
+            self._cancel_btn,
+        ):
             b.configure(state=state)
         self._status.configure(text=msg)
 
@@ -295,10 +353,10 @@ class ConfigDialog(tk.Toplevel):
             messagebox.showerror("Invalid config", err or "Invalid configuration.")
             return
 
-        if cfg.provider != "deepseek":
+        if cfg.provider not in ("deepseek", "openai", "glm"):
             messagebox.showwarning(
                 "Provider not supported",
-                "Only DeepSeek is implemented in v0.2. Please choose DeepSeek to test.",
+                "Only DeepSeek/OpenAI are implemented. Please choose one of them to test.",
             )
             return
 
@@ -349,10 +407,3 @@ class ConfigDialog(tk.Toplevel):
 
 
 __all__ = ["ConfigDialog"]
-
-
-
-
-
-
-
