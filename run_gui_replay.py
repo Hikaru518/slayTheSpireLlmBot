@@ -115,7 +115,9 @@ def run_gui_replay(argv: list[str] | None = None) -> None:
                 min_interval_seconds=1.0,
             )
             window.set_suggestion_generator(suggestion_generator)
-            logger.info("LLM suggestion generator enabled (manual trigger via Refresh).")
+            logger.info(
+                "LLM suggestion generator enabled (manual trigger via Refresh)."
+            )
         else:
             window.set_suggestion_generator(None)
             logger.info("LLM suggestion generator disabled (no API key).")
@@ -217,10 +219,3 @@ def run_gui_replay(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     run_gui_replay()
-
-
-
-
-
-
-

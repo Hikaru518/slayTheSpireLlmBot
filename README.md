@@ -123,8 +123,9 @@ Saving writes to:
 ### Environment variable overrides
 
 At runtime, environment variables override file config:
-- `STS_LLM_PROVIDER`: `deepseek|openai|anthropic`
-- `STS_LLM_API_KEY` (or `DEEPSEEK_API_KEY` fallback)
+- `STS_LLM_PROVIDER`: `deepseek|openai`
+- `STS_LLM_PROVIDER`: `deepseek|openai|glm`
+- `STS_LLM_API_KEY`
 - `STS_LLM_MODEL`
 - `STS_LLM_TEMPERATURE`
 - `STS_LLM_MAX_TOKENS`

@@ -6,11 +6,11 @@ Test coverage:
 2. DeepSeekClient parses JSON content into (action, reason)
 3. DeepSeekClient parses "Action: ... / Reason: ..." format
 4. DeepSeekClient handles missing API key gracefully (no network call)
-5. DeepSeekClient handles request timeout (requests.exceptions.Timeout)
-6. DeepSeekClient handles HTTP error statuses (401, 429, 500) and returns WAIT + readable reason
+5. DeepSeekClient handles request timeout (SDK timeout)
+6. DeepSeekClient handles auth/rate/status errors and returns WAIT + readable reason
 
 Notes:
-- These tests do NOT hit the real DeepSeek network. They monkeypatch `requests.post`.
+- These tests do NOT hit the real network. They monkeypatch the OpenAI SDK client.
 - DeepSeek chat completion API reference:
   https://api-docs.deepseek.com/zh-cn/api/create-chat-completion
 - DeepSeek error codes reference:
@@ -21,10 +21,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-from typing import Any, TYPE_CHECKING
+from types import SimpleNamespace
+from typing import Any, Callable, Iterable, TYPE_CHECKING
 
 import pytest
-import requests
 
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
@@ -35,35 +35,39 @@ from config import LLMConfig
 from llm_client import DeepSeekClient, create_llm_client
 
 
-class FakeResponse:
-    """Minimal fake response object to mimic `requests.Response` behavior used by our client."""
+def _install_fake_openai(
+    monkeypatch: "MonkeyPatch",
+    *,
+    create_impl: Callable[..., Any],
+) -> None:
+    """Monkeypatch llm_client.OpenAI so unit tests never call the real SDK/network."""
 
-    def __init__(self, *, status_code: int, json_data: Any = None, text: str = ""):
-        self.status_code = status_code
-        self._json_data = json_data
-        self.text = text
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            return create_impl(**kwargs)
 
-    def json(self) -> Any:
-        if isinstance(self._json_data, Exception):
-            raise self._json_data
-        return self._json_data
+    class _FakeChat:
+        def __init__(self) -> None:
+            self.completions = _FakeCompletions()
+
+    class _FakeOpenAI:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.chat = _FakeChat()
+
+    monkeypatch.setattr("llm_client.OpenAI", _FakeOpenAI)
 
 
-class FakeStreamResponse:
-    """Minimal streaming fake response (SSE via iter_lines)."""
+def _completion_with_content(text: str) -> Any:
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(message=SimpleNamespace(content=text)),
+        ]
+    )
 
-    def __init__(self, *, status_code: int, lines: list[str]):
-        self.status_code = status_code
-        self._lines = lines
-        self.text = ""
 
-    def iter_lines(self, decode_unicode: bool = False) -> Any:
-        # Our client uses decode_unicode=True.
-        for line in self._lines:
-            yield line if decode_unicode else line.encode("utf-8")
-
-    def json(self) -> Any:
-        raise ValueError("streaming response has no JSON body")
+def _stream_chunks(chunks: list[Any]) -> Iterable[Any]:
+    for c in chunks:
+        yield c
 
 
 class TestLLMFactory:
@@ -87,23 +91,12 @@ class TestDeepSeekClient:
     ) -> None:
         """Test 3: Successful 200 response parses JSON string content into (action, reason)."""
 
-        def fake_post(*args: Any, **kwargs: Any) -> FakeResponse:
-            # Simulate OpenAI-compatible response shape: choices[0].message.content
-            return FakeResponse(
-                status_code=200,
-                json_data={
-                    "choices": [
-                        {
-                            "message": {
-                                "content": '{"action":"PLAY 0","reason":"Play the leftmost card."}'
-                            }
-                        }
-                    ]
-                },
+        def fake_create(**kwargs: Any) -> Any:
+            return _completion_with_content(
+                '{"action":"PLAY 0","reason":"Play the leftmost card."}'
             )
 
-        # Monkeypatch requests.post so we never hit the real network.
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt")
@@ -115,21 +108,10 @@ class TestDeepSeekClient:
     ) -> None:
         """Test 4: Successful 200 response parses Action/Reason line format."""
 
-        def fake_post(*args: Any, **kwargs: Any) -> FakeResponse:
-            return FakeResponse(
-                status_code=200,
-                json_data={
-                    "choices": [
-                        {
-                            "message": {
-                                "content": "Action: END\nReason: No good plays remain."
-                            }
-                        }
-                    ]
-                },
-            )
+        def fake_create(**kwargs: Any) -> Any:
+            return _completion_with_content("Action: END\nReason: No good plays remain.")
 
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt")
@@ -141,22 +123,19 @@ class TestDeepSeekClient:
     ) -> None:
         """Test: reasoning_content is not included in the returned (action, reason) for GUI display."""
 
-        def fake_post(*args: Any, **kwargs: Any) -> FakeResponse:
-            return FakeResponse(
-                status_code=200,
-                json_data={
-                    "choices": [
-                        {
-                            "message": {
-                                "reasoning_content": "THOUGHTS: this is long chain-of-thought...",
-                                "content": '{"action":"WAIT","reason":"Keep going."}',
-                            }
-                        }
-                    ]
-                },
+        def fake_create(**kwargs: Any) -> Any:
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            reasoning_content="THOUGHTS: this is long chain-of-thought...",
+                            content='{"action":"WAIT","reason":"Keep going."}',
+                        )
+                    )
+                ]
             )
 
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt")
@@ -174,17 +153,30 @@ class TestDeepSeekClient:
         def handler(kind: str, text: str) -> None:
             events.append((kind, text))
 
-        sse_lines = [
-            'data: {"choices":[{"delta":{"reasoning_content":"I should play safe. "}}]}',
-            'data: {"choices":[{"delta":{"content":"{\\"action\\":\\"WAIT\\",\\"reason\\":\\"Keep going.\\"}"}}]}',
-            "data: [DONE]",
+        chunks = [
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(reasoning_content="I should play safe. ")
+                    )
+                ]
+            ),
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(
+                            content='{"action":"WAIT","reason":"Keep going."}'
+                        )
+                    )
+                ]
+            ),
         ]
 
-        def fake_post(*args: Any, **kwargs: Any) -> FakeStreamResponse:
+        def fake_create(**kwargs: Any) -> Any:
             assert kwargs.get("stream") is True
-            return FakeStreamResponse(status_code=200, lines=sse_lines)
+            return _stream_chunks(chunks)
 
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt", stream_handler=handler)
@@ -194,12 +186,17 @@ class TestDeepSeekClient:
         assert any(k == "content" and "Keep going" in t for k, t in events)
 
     def test_timeout_returns_wait(self, monkeypatch: "MonkeyPatch") -> None:
-        """Test 5: requests timeout returns WAIT with a readable reason."""
+        """Test 5: SDK timeout returns WAIT with a readable reason."""
 
-        def fake_post(*args: Any, **kwargs: Any) -> Any:
-            raise requests.exceptions.Timeout()
+        class FakeTimeoutError(Exception):
+            pass
 
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        monkeypatch.setattr("llm_client.APITimeoutError", FakeTimeoutError)
+
+        def fake_create(**kwargs: Any) -> Any:
+            raise FakeTimeoutError()
+
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt")
@@ -217,17 +214,31 @@ class TestDeepSeekClient:
     def test_http_errors_return_wait(
         self, monkeypatch: "MonkeyPatch", status_code: int, expected: str
     ) -> None:
-        """Test 6: Non-200 responses map to WAIT and include a helpful error string."""
+        """Test 6: SDK errors map to WAIT and include a helpful error string."""
 
-        def fake_post(*args: Any, **kwargs: Any) -> FakeResponse:
-            # Simulate DeepSeek error shape: {"error": {"message": "..."}}
-            return FakeResponse(
-                status_code=status_code,
-                json_data={"error": {"message": "oops"}},
-                text="oops",
-            )
+        class FakeAuthError(Exception):
+            pass
 
-        monkeypatch.setattr("llm_client.requests.post", fake_post)
+        class FakeRateLimitError(Exception):
+            pass
+
+        class FakeStatusError(Exception):
+            def __init__(self, status_code: int):
+                super().__init__("oops")
+                self.status_code = status_code
+
+        monkeypatch.setattr("llm_client.AuthenticationError", FakeAuthError)
+        monkeypatch.setattr("llm_client.RateLimitError", FakeRateLimitError)
+        monkeypatch.setattr("llm_client.APIStatusError", FakeStatusError)
+
+        def fake_create(**kwargs: Any) -> Any:
+            if status_code == 401:
+                raise FakeAuthError("oops")
+            if status_code == 429:
+                raise FakeRateLimitError("oops")
+            raise FakeStatusError(status_code)
+
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
 
         client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
         action, reason = client.generate_suggestion("prompt")

@@ -17,7 +17,7 @@ COMMAND_LOG_FILE: str = "commands.log"
 # Directory to store bot runtime logs (stderr/file/GUI queue share the same source).
 BOT_LOG_DIR: Path = Path("llm_slay_the_spire_log")
 
-LLMProvider = Literal["deepseek", "openai", "anthropic"]
+LLMProvider = Literal["deepseek", "openai", "glm"]
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,7 @@ def _load_llm_config_file() -> dict[str, object]:
         logger.warning("Failed to load llm_config.json: %s", e)
         return {}
 
+
 def save_llm_config(config: LLMConfig) -> None:
     """Persist LLM config to `llm_config.json`.
 
@@ -114,7 +115,7 @@ def _parse_provider(value: object | None, *, default: LLMProvider) -> LLMProvide
     if not isinstance(value, str):
         return default
     v = value.strip().lower()
-    if v in ("deepseek", "openai", "anthropic"):
+    if v in ("deepseek", "openai", "glm"):
         return v  # type: ignore[return-value]
     return default
 
@@ -126,7 +127,7 @@ def get_llm_config() -> LLMConfig:
     - slayTheSpireLlmBot/llm_config.json (JSON object)
 
     Environment variables (optional):
-    - STS_LLM_PROVIDER: deepseek|openai|anthropic
+    - STS_LLM_PROVIDER: deepseek|openai|glm
     - STS_LLM_API_KEY: provider API key
     - STS_LLM_MODEL
     - STS_LLM_TEMPERATURE
@@ -134,8 +135,10 @@ def get_llm_config() -> LLMConfig:
     - STS_LLM_BASE_URL
     - STS_LLM_TIMEOUT_SECONDS
 
-    Compatibility:
-    - DEEPSEEK_API_KEY is accepted as a fallback for api_key.
+    Notes:
+    - This project supports multiple providers/models via STS_LLM_PROVIDER / STS_LLM_BASE_URL / STS_LLM_MODEL.
+    - We intentionally do not support provider-specific API key environment variables (e.g. OPENAI_API_KEY).
+      Use the unified STS_LLM_API_KEY (or set api_key in llm_config.json) to keep the config surface consistent.
     """
 
     base = LLMConfig()
@@ -148,7 +151,6 @@ def get_llm_config() -> LLMConfig:
 
     api_key = (
         os.getenv("STS_LLM_API_KEY")
-        or os.getenv("DEEPSEEK_API_KEY")
         or (
             file_cfg.get("api_key")
             if isinstance(file_cfg.get("api_key"), str)

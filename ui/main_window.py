@@ -108,7 +108,7 @@ class MainWindow(tk.Tk):
         self._auto_run_enabled: bool = False
         self._auto_run_phase: str = "idle"  # idle|waiting_suggestion|waiting_next_state
         self._auto_run_waiting_since: float | None = None
-        self._auto_run_timeout_seconds: float = 10.0
+        self._auto_run_timeout_seconds: float = 60.0
         self._state_seq: int = 0
 
         # Bottom command input

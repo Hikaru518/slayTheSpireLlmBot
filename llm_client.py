@@ -20,7 +20,28 @@ import re
 import time
 from typing import Any, Callable
 
-import requests
+try:
+    from openai import OpenAI
+    from openai import (
+        APIConnectionError,
+        APITimeoutError,
+        AuthenticationError,
+        RateLimitError,
+        APIStatusError,
+    )
+except Exception:  # pragma: no cover
+    # Allow importing this module in environments where `openai` is not installed.
+    # Important: do NOT alias these to `Exception`, otherwise our `except X:` blocks
+    # will catch unrelated exceptions during unit tests.
+    class _MissingOpenAISDKError(Exception):
+        pass
+
+    OpenAI = None  # type: ignore[assignment]
+    APIConnectionError = _MissingOpenAISDKError  # type: ignore[assignment]
+    APITimeoutError = _MissingOpenAISDKError  # type: ignore[assignment]
+    AuthenticationError = _MissingOpenAISDKError  # type: ignore[assignment]
+    RateLimitError = _MissingOpenAISDKError  # type: ignore[assignment]
+    APIStatusError = _MissingOpenAISDKError  # type: ignore[assignment]
 
 from config import LLMConfig, LLMProvider
 
@@ -107,16 +128,14 @@ def _parse_action_reason(text: str) -> tuple[str, str]:
 
 
 class DeepSeekClient(LLMClient):
-    """DeepSeek API client (OpenAI-compatible chat completions)."""
+    """DeepSeek API client using OpenAI SDK (OpenAI-compatible chat completions)."""
 
     def __init__(self, config: LLMConfig):
         if not isinstance(config, LLMConfig):
             raise TypeError("config must be an LLMConfig")
         self.config = config
-
-    def _endpoint(self) -> str:
-        base = (self.config.base_url or "").rstrip("/")
-        return f"{base}/chat/completions"
+        # Lazy-init: lets us return a friendly "missing API key" without requiring the SDK.
+        self._client: Any | None = None
 
     def generate_suggestion(
         self,
@@ -130,86 +149,65 @@ class DeepSeekClient(LLMClient):
         if not self.config.api_key:
             return (
                 "WAIT",
-                "LLM API key missing (set STS_LLM_API_KEY or DEEPSEEK_API_KEY).",
+                "LLM API key missing (set STS_LLM_API_KEY).",
             )
+        if OpenAI is None:
+            return (
+                "WAIT",
+                "openai SDK is not installed (run `pip install -r requirements.txt`).",
+            )
+        if self._client is None:
+            self._client = _build_openai_sdk_client(self.config)
 
-        url = self._endpoint()
-        headers = {
-            "Authorization": f"Bearer {self.config.api_key}",
-            "Content-Type": "application/json",
-        }
         use_stream = stream_handler is not None
-        payload: dict[str, Any] = {
-            "model": self.config.model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
-        }
-        if use_stream:
-            payload["stream"] = True
 
         logger.info(
-            "LLM request: provider=deepseek model=%s url=%s temperature=%s max_tokens=%s prompt_len=%d",
+            "LLM request: provider=deepseek model=%s base_url=%s temperature=%s max_tokens=%s prompt_len=%d",
             self.config.model,
-            url,
+            self.config.base_url,
             self.config.temperature,
             self.config.max_tokens,
             len(prompt),
         )
 
         try:
-            resp = requests.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=self.config.timeout_seconds,
+            result = _chat_completions_create(
+                self._client,
+                model=self.config.model,
+                prompt=prompt,
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
                 stream=use_stream,
             )
-        except requests.exceptions.Timeout:
+        except APITimeoutError:
             logger.warning(
                 "LLM request timed out (timeout=%ss)", self.config.timeout_seconds
             )
             return "WAIT", "LLM request timed out."
-        except requests.exceptions.RequestException as e:
+        except AuthenticationError as e:
+            logger.warning("LLM authentication failed: %s", e)
+            return "WAIT", f"LLM authentication failed. {e}".strip()
+        except RateLimitError as e:
+            logger.warning("LLM rate limited: %s", e)
+            return "WAIT", f"LLM rate limited. {e}".strip()
+        except APIConnectionError as e:
+            logger.warning("LLM request failed: %s", e)
+            return "WAIT", f"LLM request failed: {e}"
+        except APIStatusError as e:
+            status = getattr(e, "status_code", None)
+            logger.warning("LLM error status=%s err=%s", status, e)
+            if status in (401, 403):
+                return "WAIT", f"LLM authentication failed (HTTP {status}). {e}".strip()
+            if status == 429:
+                return "WAIT", f"LLM rate limited (HTTP 429). {e}".strip()
+            if isinstance(status, int):
+                return "WAIT", f"LLM error (HTTP {status}). {e}".strip()
+            return "WAIT", f"LLM error. {e}".strip()
+        except Exception as e:
             logger.warning("LLM request failed: %s", e)
             return "WAIT", f"LLM request failed: {e}"
 
-        if resp.status_code != 200:
-            logger.warning("LLM response error: http_status=%s", resp.status_code)
-            # Extract a useful error message.
-            error_msg = ""
-            data: Any = None
-            try:
-                data = resp.json()
-            except Exception:
-                data = None
-            if isinstance(data, dict):
-                err = data.get("error")
-                if isinstance(err, dict):
-                    error_msg = str(err.get("message") or err.get("type") or err)
-                elif err is not None:
-                    error_msg = str(err)
-            if not error_msg:
-                # Fallback to response text.
-                try:
-                    error_msg = (resp.text or "").strip()
-                except Exception:
-                    error_msg = ""
-
-            if error_msg:
-                logger.warning("LLM error body: %s", error_msg)
-
-            status = resp.status_code
-            if status in (401, 403):
-                return (
-                    "WAIT",
-                    f"LLM authentication failed (HTTP {status}). {error_msg}".strip(),
-                )
-            if status == 429:
-                return "WAIT", f"LLM rate limited (HTTP 429). {error_msg}".strip()
-            return "WAIT", f"LLM error (HTTP {status}). {error_msg}".strip()
-
-        # Success path (streaming): parse SSE chunks and emit incremental deltas.
+        # Success path (streaming): emit incremental deltas.
         if use_stream:
             reasoning_parts: list[str] = []
             content_parts: list[str] = []
@@ -238,41 +236,22 @@ class DeepSeekClient(LLMClient):
                 last_emit_ts = time.time()
 
             try:
-                for raw in resp.iter_lines(decode_unicode=True):
-                    if not raw:
+                for chunk in result:
+                    # OpenAI SDK stream chunks use: chunk.choices[0].delta.content
+                    choices = getattr(chunk, "choices", None)
+                    if not choices:
                         continue
-                    line = raw.strip()
-                    # SSE comments / heartbeats start with ":".
-                    if not line or line.startswith(":"):
-                        continue
-                    if not line.startswith("data:"):
-                        continue
-
-                    data_str = line[len("data:") :].strip()
-                    if data_str == "[DONE]":
-                        break
-
-                    try:
-                        chunk = json.loads(data_str)
-                    except Exception:
-                        continue
-                    if not isinstance(chunk, dict):
+                    c0 = choices[0]
+                    delta = getattr(c0, "delta", None)
+                    if delta is None:
                         continue
 
-                    choices = chunk.get("choices")
-                    if not isinstance(choices, list) or not choices:
-                        continue
-                    c0 = choices[0] if isinstance(choices[0], dict) else {}
-                    delta = c0.get("delta") if isinstance(c0, dict) else None
-                    if not isinstance(delta, dict):
-                        continue
-
-                    rc = delta.get("reasoning_content")
+                    rc = getattr(delta, "reasoning_content", None)
                     if isinstance(rc, str) and rc:
                         reasoning_parts.append(rc)
                         pending_reasoning.append(rc)
 
-                    cc = delta.get("content")
+                    cc = getattr(delta, "content", None)
                     if isinstance(cc, str) and cc:
                         content_parts.append(cc)
                         pending_content.append(cc)
@@ -283,13 +262,13 @@ class DeepSeekClient(LLMClient):
                         pending_reasoning
                     ) >= 50:
                         flush_pending()
-            except requests.exceptions.Timeout:
+            except APITimeoutError:
                 logger.warning(
                     "LLM streaming request timed out (timeout=%ss)",
                     self.config.timeout_seconds,
                 )
                 return "WAIT", "LLM request timed out."
-            except requests.exceptions.RequestException as e:
+            except Exception as e:
                 logger.warning("LLM streaming request failed: %s", e)
                 return "WAIT", f"LLM request failed: {e}"
             finally:
@@ -299,25 +278,16 @@ class DeepSeekClient(LLMClient):
             content_text = "".join(content_parts).strip()
         else:
             # Success path (non-stream): parse choices[0].message content.
-            data: Any = None
-            try:
-                data = resp.json()
-            except Exception:
-                data = None
-
-            if not isinstance(data, dict):
-                return "WAIT", "LLM response JSON is not an object."
-
-            choices = data.get("choices")
+            choices = getattr(result, "choices", None)
             if not isinstance(choices, list) or not choices:
                 return "WAIT", "LLM response missing choices."
 
-            msg = choices[0].get("message") if isinstance(choices[0], dict) else None
-            if not isinstance(msg, dict):
+            msg = getattr(choices[0], "message", None)
+            if msg is None:
                 return "WAIT", "LLM response missing message."
 
-            content = msg.get("content")
-            reasoning = msg.get("reasoning_content")
+            content = getattr(msg, "content", None)
+            reasoning = getattr(msg, "reasoning_content", None)
             reasoning_text = reasoning.strip() if isinstance(reasoning, str) else ""
             content_text = content.strip() if isinstance(content, str) else ""
 
@@ -353,10 +323,13 @@ class DeepSeekClient(LLMClient):
 
 
 class OpenAIClient(LLMClient):
-    """Placeholder for v0.2 (not implemented)."""
+    """OpenAI API client using OpenAI SDK."""
 
     def __init__(self, config: LLMConfig):
+        if not isinstance(config, LLMConfig):
+            raise TypeError("config must be an LLMConfig")
         self.config = config
+        self._client: Any | None = None
 
     def generate_suggestion(
         self,
@@ -364,7 +337,162 @@ class OpenAIClient(LLMClient):
         *,
         stream_handler: Callable[[str, str], None] | None = None,
     ) -> tuple[str, str]:
-        raise NotImplementedError("OpenAIClient is not implemented in v0.2")
+        if not isinstance(prompt, str):
+            raise TypeError("prompt must be a string")
+
+        if not self.config.api_key:
+            return (
+                "WAIT",
+                "LLM API key missing (set STS_LLM_API_KEY).",
+            )
+        if OpenAI is None:
+            return (
+                "WAIT",
+                "openai SDK is not installed (run `pip install -r requirements.txt`).",
+            )
+        if self._client is None:
+            self._client = _build_openai_sdk_client(self.config)
+
+        use_stream = stream_handler is not None
+        logger.info(
+            "LLM request: provider=openai model=%s base_url=%s temperature=%s max_tokens=%s prompt_len=%d",
+            self.config.model,
+            self.config.base_url,
+            self.config.temperature,
+            self.config.max_tokens,
+            len(prompt),
+        )
+
+        try:
+            result = _chat_completions_create(
+                self._client,
+                model=self.config.model,
+                prompt=prompt,
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
+                stream=use_stream,
+            )
+        except APITimeoutError:
+            logger.warning(
+                "LLM request timed out (timeout=%ss)", self.config.timeout_seconds
+            )
+            return "WAIT", "LLM request timed out."
+        except AuthenticationError as e:
+            logger.warning("LLM authentication failed: %s", e)
+            return "WAIT", f"LLM authentication failed. {e}".strip()
+        except RateLimitError as e:
+            logger.warning("LLM rate limited: %s", e)
+            return "WAIT", f"LLM rate limited. {e}".strip()
+        except APIConnectionError as e:
+            logger.warning("LLM request failed: %s", e)
+            return "WAIT", f"LLM request failed: {e}"
+        except APIStatusError as e:
+            status = getattr(e, "status_code", None)
+            logger.warning("LLM error status=%s err=%s", status, e)
+            if status in (401, 403):
+                return "WAIT", f"LLM authentication failed (HTTP {status}). {e}".strip()
+            if status == 429:
+                return "WAIT", f"LLM rate limited (HTTP 429). {e}".strip()
+            if isinstance(status, int):
+                return "WAIT", f"LLM error (HTTP {status}). {e}".strip()
+            return "WAIT", f"LLM error. {e}".strip()
+        except Exception as e:
+            logger.warning("LLM request failed: %s", e)
+            return "WAIT", f"LLM request failed: {e}"
+
+        if use_stream:
+            # Reuse DeepSeek streaming aggregator behavior.
+            reasoning_parts: list[str] = []
+            content_parts: list[str] = []
+            last_emit_ts = 0.0
+            pending_reasoning: list[str] = []
+            pending_content: list[str] = []
+
+            def flush_pending() -> None:
+                nonlocal last_emit_ts
+                if stream_handler is None:
+                    return
+                if pending_reasoning:
+                    try:
+                        stream_handler("reasoning", "".join(pending_reasoning))
+                    except Exception:
+                        pass
+                    pending_reasoning.clear()
+                if pending_content:
+                    try:
+                        stream_handler("content", "".join(pending_content))
+                    except Exception:
+                        pass
+                    pending_content.clear()
+                last_emit_ts = time.time()
+
+            try:
+                for chunk in result:
+                    choices = getattr(chunk, "choices", None)
+                    if not choices:
+                        continue
+                    c0 = choices[0]
+                    delta = getattr(c0, "delta", None)
+                    if delta is None:
+                        continue
+
+                    # OpenAI does not standardize reasoning_content, but keep compatibility if present.
+                    rc = getattr(delta, "reasoning_content", None)
+                    if isinstance(rc, str) and rc:
+                        reasoning_parts.append(rc)
+                        pending_reasoning.append(rc)
+
+                    cc = getattr(delta, "content", None)
+                    if isinstance(cc, str) and cc:
+                        content_parts.append(cc)
+                        pending_content.append(cc)
+
+                    now = time.time()
+                    if (now - last_emit_ts) >= 0.05 or len(pending_content) + len(
+                        pending_reasoning
+                    ) >= 50:
+                        flush_pending()
+            except Exception as e:
+                logger.warning("LLM streaming request failed: %s", e)
+                return "WAIT", f"LLM request failed: {e}"
+            finally:
+                flush_pending()
+
+            reasoning_text = "".join(reasoning_parts).strip()
+            content_text = "".join(content_parts).strip()
+        else:
+            choices = getattr(result, "choices", None)
+            if not isinstance(choices, list) or not choices:
+                return "WAIT", "LLM response missing choices."
+            msg = getattr(choices[0], "message", None)
+            if msg is None:
+                return "WAIT", "LLM response missing message."
+            content = getattr(msg, "content", None)
+            reasoning = getattr(msg, "reasoning_content", None)
+            reasoning_text = reasoning.strip() if isinstance(reasoning, str) else ""
+            content_text = content.strip() if isinstance(content, str) else ""
+
+        full_parts: list[str] = []
+        if reasoning_text:
+            full_parts.append(reasoning_text)
+        if content_text:
+            full_parts.append(content_text)
+        full_text = "\n\n".join(full_parts).strip()
+
+        parse_text = content_text or full_text
+        if not parse_text:
+            return "WAIT", "LLM response content is empty."
+
+        if full_text:
+            logger.info("LLM raw output:\n%s", full_text)
+        if reasoning_text:
+            logger.info("LLM reasoning_content:\n%s", reasoning_text)
+        if content_text:
+            logger.info("LLM content:\n%s", content_text)
+
+        action, reason = _parse_action_reason(parse_text)
+        logger.info("LLM parsed suggestion: action=%s reason=%s", action, reason)
+        return action, reason
 
 
 class AnthropicClient(LLMClient):
@@ -393,8 +521,8 @@ def create_llm_client(config: LLMConfig) -> LLMClient:
         return DeepSeekClient(config)
     if provider == "openai":
         return OpenAIClient(config)
-    if provider == "anthropic":
-        return AnthropicClient(config)
+    if provider == "glm":
+        return OpenAIClient(config)
     # Defensive fallback (should be impossible due to Literal typing).
     raise ValueError(f"Unsupported provider: {provider!r}")
 
@@ -403,6 +531,41 @@ __all__ = [
     "LLMClient",
     "DeepSeekClient",
     "OpenAIClient",
-    "AnthropicClient",
     "create_llm_client",
 ]
+
+
+def _build_openai_sdk_client(config: LLMConfig) -> Any:
+    """Build an OpenAI SDK client using config fields.
+
+    Notes:
+    - `base_url` allows OpenAI-compatible endpoints (e.g. DeepSeek).
+    - We keep this as a function to make unit testing easy (monkeypatch OpenAI).
+    """
+    if OpenAI is None:  # pragma: no cover
+        raise RuntimeError(
+            "openai SDK is not installed. Run `pip install -r requirements.txt`."
+        )
+    base_url = (config.base_url or "").rstrip("/")
+    return OpenAI(
+        api_key=config.api_key, base_url=base_url, timeout=config.timeout_seconds
+    )
+
+
+def _chat_completions_create(
+    client: Any,
+    *,
+    model: str,
+    prompt: str,
+    temperature: float,
+    max_tokens: int,
+    stream: bool,
+) -> Any:
+    """Wrapper for OpenAI SDK chat.completions.create."""
+    return client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=temperature,
+        max_tokens=max_tokens,
+        stream=stream,
+    )
