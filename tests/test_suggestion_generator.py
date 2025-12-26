@@ -1,11 +1,12 @@
 """
-Test suggestion_generator module functionality (v0.2 T4)
+Test suggestion_generator module functionality
 
 Test coverage:
 1. Trigger conditions: must be in_game and ready_for_command and have screen_type
 2. Async execution returns a Future and does not block caller
 3. Command validation: suggested command verb must exist in available_commands
 4. Cancellation / newer-state invalidation returns safe WAIT result
+5. Intent validation and STATE retry logic
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ from suggestion_generator import SuggestionGenerator
 
 class FakePromptEngine:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+        self.calls: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]] = (
+            []
+        )
 
     def render(
         self,
@@ -157,5 +160,219 @@ class TestSuggestionGenerator:
             # The newest one should be the real action.
             assert a2 == "CHOOSE 0"
             assert r2 == "ok"
+        finally:
+            gen.shutdown()
+
+    def test_intent_valid_combat_normal(self) -> None:
+        """Test T6: Intent validation passes with normal intents in COMBAT."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="PLAY 0", reason="normal")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # COMBAT state with valid intents
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "monsters": [
+                            {"intent": "ATTACK"},
+                            {"intent": "DEFEND"},
+                        ]
+                    },
+                },
+            }
+
+            # Import the internal function for testing
+            from suggestion_generator import _check_intent_valid
+
+            valid, reason = _check_intent_valid(state)
+            assert valid is True
+            assert reason == ""
+        finally:
+            gen.shutdown()
+
+    def test_intent_valid_combat_debug(self) -> None:
+        """Test T6: Intent validation fails with 'debug' intent."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="WAIT", reason="debug detected")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # COMBAT state with debug intent
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "monsters": [
+                            {"intent": "ATTACK"},
+                            {"intent": "debug"},  # ← Invalid!
+                        ]
+                    },
+                },
+            }
+
+            from suggestion_generator import _check_intent_valid
+
+            valid, reason = _check_intent_valid(state)
+            assert valid is False
+            assert "debug" in reason.lower()
+        finally:
+            gen.shutdown()
+
+    def test_intent_valid_combat_invalid_type(self) -> None:
+        """Test T6: Intent validation fails with non-string intent."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="WAIT", reason="invalid type")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # COMBAT state with non-string intent
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "monsters": [
+                            {"intent": "ATTACK"},
+                            {"intent": 123},  # ← Invalid (not string)!
+                        ]
+                    },
+                },
+            }
+
+            from suggestion_generator import _check_intent_valid
+
+            valid, reason = _check_intent_valid(state)
+            assert valid is False
+            assert "invalid" in reason.lower()
+            assert "type" in reason.lower()
+        finally:
+            gen.shutdown()
+
+    def test_intent_valid_combat_empty(self) -> None:
+        """Test T6: Intent validation fails with empty intent."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="WAIT", reason="empty intent")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # COMBAT state with empty intent
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "monsters": [
+                            {"intent": "ATTACK"},
+                            {"intent": ""},  # ← Invalid (empty)!
+                        ]
+                    },
+                },
+            }
+
+            from suggestion_generator import _check_intent_valid
+
+            valid, reason = _check_intent_valid(state)
+            assert valid is False
+            assert "empty" in reason.lower()
+        finally:
+            gen.shutdown()
+
+    def test_intent_valid_non_combat(self) -> None:
+        """Test T6: Intent validation always passes for non-COMBAT scenes."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="CHOOSE 0", reason="ok")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # MAP scene (should NOT check intents)
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["choose", "wait"],
+                "game_state": {
+                    "screen_type": "MAP",
+                },
+            }
+
+            from suggestion_generator import _check_intent_valid
+
+            valid, reason = _check_intent_valid(state)
+            assert valid is True
+            assert reason == ""
+        finally:
+            gen.shutdown()
+
+    def test_intent_flag_prevents_infinite_retry(self) -> None:
+        """Test T6: Intent validation failed flag prevents infinite retry loop."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(action="WAIT", reason="blocked")
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            # First request with invalid intent
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "monsters": [
+                            {"intent": "debug"},
+                        ]
+                    },
+                },
+            }
+
+            # First request should fail intent validation
+            assert gen.request_suggestion(state) is None
+
+            # Flag should be set
+            assert gen.get_intent_validation_failed() is True
+
+            # Second request should also return None (due to flag)
+            assert gen.request_suggestion(state) is None
+
+            # Clear the flag to allow another attempt
+            gen.clear_intent_validation_failed()
+            assert gen.get_intent_validation_failed() is False
+
+            # Third request should attempt retry again
+            # (In real scenario, it would still fail, but we're testing the flag logic)
+            result = gen.request_suggestion(state)
+            # Should return None (intent still invalid), but without the flag blocking
+            # Actually, with debug intent, it will fail validation again, set flag, and return None
+            assert result is None
+            assert gen.get_intent_validation_failed() is True
+
         finally:
             gen.shutdown()

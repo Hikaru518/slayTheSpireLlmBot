@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 from knowledge_base import KnowledgeBase
 from state_store import extract_prompt_entities
 from turn_history import TurnHistoryBuffer
+from transport import send_command
 
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,96 @@ def _infer_scene_type(game_state: dict[str, Any]) -> str:
 
     # Fallback: return NONE if we can't infer.
     return screen_type if screen_type else "NONE"
+
+
+def _check_intent_valid(state: dict[str, Any]) -> tuple[bool, str]:
+    """Check if monster intents in COMBAT scene are valid.
+
+    Returns (is_valid, reason).
+    Invalid intents include:
+    - "debug" literal value
+    - non-string type
+    - empty or None values
+
+    Only applies to COMBAT scene; other scenes always return (True, "").
+    """
+    game_state = _safe_dict(state.get("game_state"))
+    scene_type = _infer_scene_type(game_state)
+
+    # Only check intents in COMBAT scene
+    if scene_type != "COMBAT":
+        return True, ""
+
+    combat_state = _safe_dict(game_state.get("combat_state"))
+    monsters = _safe_list(combat_state.get("monsters"))
+
+    for idx, monster in enumerate(monsters):
+        if not isinstance(monster, dict):
+            continue
+
+        intent = monster.get("intent")
+
+        # Check for "debug" literal
+        if isinstance(intent, str) and intent.strip().lower() == "debug":
+            return (False, f"Monster {idx} has intent='debug' (debug value detected)")
+
+        # Check for non-string, empty, or None
+        if not isinstance(intent, str):
+            return (
+                False,
+                f"Monster {idx} has invalid intent type ({type(intent).__name__})",
+            )
+
+        if not intent.strip():
+            return (False, f"Monster {idx} has empty intent")
+
+    return True, ""
+
+
+def _retry_state_fetch(max_retries: int = 3, backoff_seconds: float = 0.5) -> bool:
+    """Attempt to fetch a fresh state by sending STATE command.
+
+    Returns True if retry was initiated, False if no retries were performed.
+    This is a best-effort retry mechanism; the actual state update
+    will come asynchronously via stdin and be processed by the main loop.
+
+    Note: This should only be called from the main thread or when
+    no other state-sensitive operations are in progress.
+    """
+    if max_retries <= 0:
+        logger.debug("No retries requested for STATE fetch")
+        return False
+
+    logger.info(
+        "Initiating STATE fetch retry: max_retries=%d, backoff=%.2fs",
+        max_retries,
+        backoff_seconds,
+    )
+
+    for attempt in range(max_retries):
+        try:
+            logger.debug(f"STATE fetch attempt {attempt + 1}/{max_retries}")
+            send_command("STATE")
+
+            # Wait before retry (except for last attempt)
+            if attempt < max_retries - 1:
+                time.sleep(backoff_seconds)
+
+            logger.debug(f"STATE command sent (attempt {attempt + 1}/{max_retries})")
+            return True
+
+        except Exception as e:
+            logger.warning(f"STATE fetch attempt {attempt + 1} failed: {e}")
+
+            # Last attempt failed completely
+            if attempt == max_retries - 1:
+                logger.error("All STATE fetch retry attempts failed")
+                return False
+
+            # Wait before retry
+            time.sleep(backoff_seconds)
+
+    return False
 
 
 def _dedup_preserve_case(names: list[str]) -> list[str]:
@@ -174,6 +265,9 @@ class SuggestionGenerator:
 
         # Per-combat per-turn prompt history (LLM suggestions only).
         self._combat_turn_history = TurnHistoryBuffer(max_entries=5)
+
+        # T6: Intent validation retry state
+        self._intent_validation_failed: bool = False
 
     def _emit_stream(self, gen_id: int, kind: str, text: str) -> None:
         """Emit a stream event iff this generation is still current."""
@@ -308,6 +402,20 @@ class SuggestionGenerator:
         # Fingerprint to avoid resubmitting identical context repeatedly.
         return True, "ok"
 
+    def clear_intent_validation_failed(self) -> None:
+        """Reset intent validation failed flag when new state arrives.
+
+        This should be called when a fresh state is received to allow
+        another intent validation attempt (prevents infinite retry loops).
+        """
+        with self._lock:
+            self._intent_validation_failed = False
+
+    def get_intent_validation_failed(self) -> bool:
+        """Check if intent validation is currently failed (for UI status)."""
+        with self._lock:
+            return self._intent_validation_failed
+
     def request_suggestion(
         self, state: dict[str, Any]
     ) -> Future[tuple[str, str]] | None:
@@ -321,6 +429,31 @@ class SuggestionGenerator:
         if not ok:
             logger.debug("Suggestion trigger skipped: %s", reason)
             return None
+
+        # T6: Check monster intents in COMBAT scene
+        intent_ok, intent_reason = _check_intent_valid(state)
+        if not intent_ok:
+            logger.warning("Intent validation failed: %s", intent_reason)
+
+            # Check if we already attempted validation recently (prevent retry loops)
+            with self._lock:
+                if self._intent_validation_failed:
+                    logger.debug(
+                        "Intent validation already failed recently, skipping retry"
+                    )
+                    return None
+                self._intent_validation_failed = True
+
+            # Attempt to retry STATE fetch to get a fresh state
+            retry_initiated = _retry_state_fetch(max_retries=1, backoff_seconds=0.5)
+            if retry_initiated:
+                logger.info("STATE retry initiated; waiting for fresh state")
+                # Return None to skip LLM call and wait for new state
+                return None
+            else:
+                logger.error("Failed to initiate STATE retry for intent validation")
+                # Don't retry further; return None
+                return None
 
         game_state = _safe_dict(state.get("game_state"))
         # Infer actual scene type (handles NONE -> COMBAT case).

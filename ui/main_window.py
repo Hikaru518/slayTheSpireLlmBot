@@ -115,9 +115,7 @@ class MainWindow(tk.Tk):
         self.command_input_frame = ttk.LabelFrame(
             self.bottom_frame, text="Command Input", padding=(6, 6)
         )
-        self.command_input_frame.grid(
-            row=1, column=0, sticky="ew", padx=6, pady=(3, 6)
-        )
+        self.command_input_frame.grid(row=1, column=0, sticky="ew", padx=6, pady=(3, 6))
         self.command_input_frame.columnconfigure(0, weight=1)
 
         self.command_input = CommandInputView(
@@ -130,7 +128,9 @@ class MainWindow(tk.Tk):
         # Bind u/r/c hotkeys globally; ignore while typing in Command Input Entry.
         # NOTE: Must run after `self.command_input` is created (Tk's __getattr__ would otherwise
         # forward missing attribute lookups into tkapp and crash).
-        self._llm_panel.bind_hotkeys(self, ignore_if_focus_is=self.command_input.entry_widget)
+        self._llm_panel.bind_hotkeys(
+            self, ignore_if_focus_is=self.command_input.entry_widget
+        )
 
         # Default sash position (make left pane wider initially).
         # Needs to run after geometry is initialized.
@@ -201,7 +201,9 @@ class MainWindow(tk.Tk):
             # If LLM is configured, refresh becomes available once we have state.
             self._llm_panel.set_status(
                 status_text="LLM: ready",
-                status_kind="ok" if self._suggestion_generator is not None else "disabled",
+                status_kind=(
+                    "ok" if self._suggestion_generator is not None else "disabled"
+                ),
                 can_refresh=self._suggestion_generator is not None,
                 can_use=bool(self._last_suggested_action),
             )
@@ -245,9 +247,9 @@ class MainWindow(tk.Tk):
             else:
                 self._llm_panel.set_status(
                     status_text="LLM: ready",
-                    status_kind="ok"
-                    if self._suggestion_generator is not None
-                    else "disabled",
+                    status_kind=(
+                        "ok" if self._suggestion_generator is not None else "disabled"
+                    ),
                     can_refresh=self._suggestion_generator is not None,
                     can_use=bool(self._last_suggested_action),
                 )
@@ -282,7 +284,8 @@ class MainWindow(tk.Tk):
             self._llm_panel.set_status(
                 status_text="Auto-run: OFF",
                 status_kind="idle",
-                can_refresh=self._suggestion_generator is not None and self._current_state is not None,
+                can_refresh=self._suggestion_generator is not None
+                and self._current_state is not None,
                 can_use=bool(self._last_suggested_action),
                 reason=reason,
             )
@@ -380,12 +383,35 @@ class MainWindow(tk.Tk):
                     reason="",
                 )
             else:
+                # Determine if this was an intent validation failure (T6)
+                is_intent_fail = False
+                if self._suggestion_generator is not None:
+                    try:
+                        is_intent_fail = (
+                            self._suggestion_generator.get_intent_validation_failed()
+                        )
+                    except Exception:
+                        pass
+
+                status_kind = "idle"
+                status_text = "LLM: skipped"
+                can_refresh = True
+                reason = "Trigger conditions not met."
+
+                if is_intent_fail:
+                    status_text = "Auto-run: stopped"
+                    status_kind = "error"
+                    can_refresh = False
+                    reason = (
+                        "Intent validation failed (debug/invalid). Retrying STATE..."
+                    )
+
                 self._llm_panel.set_status(
-                    status_text="LLM: skipped",
-                    status_kind="idle",
-                    can_refresh=True,
+                    status_text=status_text,
+                    status_kind=status_kind,
+                    can_refresh=can_refresh,
                     can_use=bool(self._last_suggested_action),
-                    reason="Trigger conditions not met.",
+                    reason=reason,
                 )
         except Exception as e:
             self._llm_panel.set_status(
@@ -405,7 +431,10 @@ class MainWindow(tk.Tk):
                     self.update_llm_suggestion(action, reason)
 
                     # Auto-run: when suggestion completes, send it automatically.
-                    if self._auto_run_enabled and self._auto_run_phase == "waiting_suggestion":
+                    if (
+                        self._auto_run_enabled
+                        and self._auto_run_phase == "waiting_suggestion"
+                    ):
                         cmd = (action or "").strip()
                         if cmd:
                             try:
@@ -444,12 +473,16 @@ class MainWindow(tk.Tk):
                             and self._current_state is not None
                         )
                         self._llm_panel.set_status(
-                            status_text="LLM: ready"
-                            if self._suggestion_generator is not None
-                            else "LLM: not configured",
-                            status_kind="ok"
-                            if self._suggestion_generator is not None
-                            else "disabled",
+                            status_text=(
+                                "LLM: ready"
+                                if self._suggestion_generator is not None
+                                else "LLM: not configured"
+                            ),
+                            status_kind=(
+                                "ok"
+                                if self._suggestion_generator is not None
+                                else "disabled"
+                            ),
                             can_refresh=can_refresh,
                             can_use=bool(self._last_suggested_action),
                         )
@@ -457,7 +490,10 @@ class MainWindow(tk.Tk):
         # Auto-run: check post-command state timeout.
         if self._auto_run_enabled and self._auto_run_phase == "waiting_next_state":
             since = self._auto_run_waiting_since
-            if since is not None and (time.time() - since) > self._auto_run_timeout_seconds:
+            if (
+                since is not None
+                and (time.time() - since) > self._auto_run_timeout_seconds
+            ):
                 self._stop_auto_run(
                     f"Timed out waiting for next state ({self._auto_run_timeout_seconds:.0f}s)"
                 )
