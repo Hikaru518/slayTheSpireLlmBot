@@ -24,6 +24,98 @@ logger = logging.getLogger(__name__)
 # Local (optional) config file used by GUI + manual testing.
 LLM_CONFIG_PATH: Path = Path(__file__).resolve().parent / "llm_config.json"
 
+# Project root (anchored to this file's directory; do NOT rely on process cwd, since
+# CommunicationMod may launch Python with a different working directory).
+PROJECT_ROOT: Path = Path(__file__).resolve().parent
+
+# Optional runtime config (local; no secrets; not committed).
+RUNTIME_CONFIG_PATH: Path = PROJECT_ROOT / "runtime_config.json"
+
+# v0.3 T1: structured trace directory (default: repo_root/trace_runs).
+_DEFAULT_TRACE_RUNS_DIR: Path = PROJECT_ROOT / "trace_runs"
+
+
+def _parse_bool_env(value: str | None, *, default: bool) -> bool:
+    if value is None or value.strip() == "":
+        return default
+    v = value.strip().lower()
+    if v in ("1", "true", "yes", "y", "on"):
+        return True
+    if v in ("0", "false", "no", "n", "off"):
+        return False
+    return default
+
+
+def _load_runtime_config_file() -> dict[str, object]:
+    """Load optional runtime config from `runtime_config.json` (same folder as config.py).
+
+    This file is intended for local runtime toggles (no secrets). It should not be committed.
+    """
+    if not RUNTIME_CONFIG_PATH.exists():
+        return {}
+    try:
+        with RUNTIME_CONFIG_PATH.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            logger.warning(
+                "runtime_config.json must be a JSON object (got %s)",
+                type(data).__name__,
+            )
+            return {}
+        return data  # type: ignore[return-value]
+    except Exception as e:
+        logger.warning("Failed to load runtime_config.json: %s", e)
+        return {}
+
+
+def get_trace_enabled() -> bool:
+    """Return whether structured trace is enabled.
+
+    Precedence (highest to lowest):
+    - env: STS_TRACE_ENABLED
+    - runtime_config.json: trace_enabled
+    - default: True
+    """
+    file_cfg = _load_runtime_config_file()
+    base = True
+    v = file_cfg.get("trace_enabled")
+    if isinstance(v, bool):
+        base = v
+    elif isinstance(v, str):
+        base = _parse_bool_env(v, default=base)
+    return _parse_bool_env(os.getenv("STS_TRACE_ENABLED"), default=base)
+
+
+def get_trace_runs_dir() -> Path:
+    """Return trace root directory.
+
+    Precedence (highest to lowest):
+    - env: STS_TRACE_RUNS_DIR
+    - runtime_config.json: trace_runs_dir
+    - default: repo_root/trace_runs
+
+    Notes:
+    - If configured path is relative, it is resolved relative to PROJECT_ROOT.
+    """
+    # Env override
+    env_dir = os.getenv("STS_TRACE_RUNS_DIR")
+    if isinstance(env_dir, str) and env_dir.strip():
+        p = Path(env_dir.strip())
+        return p if p.is_absolute() else (PROJECT_ROOT / p)
+
+    file_cfg = _load_runtime_config_file()
+    v = file_cfg.get("trace_runs_dir")
+    if isinstance(v, str) and v.strip():
+        p = Path(v.strip())
+        return p if p.is_absolute() else (PROJECT_ROOT / p)
+
+    return _DEFAULT_TRACE_RUNS_DIR
+
+
+# Back-compat module-level constants (computed once at import time).
+TRACE_ENABLED: bool = get_trace_enabled()
+TRACE_RUNS_DIR: Path = get_trace_runs_dir()
+
 
 @dataclass(frozen=True)
 class LLMConfig:
@@ -209,8 +301,14 @@ __all__ = [
     "COMMAND_LOG_DIR",
     "COMMAND_LOG_FILE",
     "LLM_CONFIG_PATH",
+    "PROJECT_ROOT",
+    "RUNTIME_CONFIG_PATH",
     "LLMConfig",
     "LLMProvider",
     "get_llm_config",
+    "get_trace_enabled",
+    "get_trace_runs_dir",
     "save_llm_config",
+    "TRACE_ENABLED",
+    "TRACE_RUNS_DIR",
 ]

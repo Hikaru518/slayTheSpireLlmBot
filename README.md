@@ -151,6 +151,23 @@ Log outputs:
 - Runtime logs directory: `llm_slay_the_spire_log/`
 - Command history file: `command_logs/commands.log`
 
+## Runtime config (local)
+
+You can optionally create a local `runtime_config.json` (next to `config.py`) to toggle runtime features without environment variables.
+
+Example (copy from `runtime_config.example.json`):
+
+```json
+{
+  "trace_enabled": true,
+  "trace_runs_dir": "trace_runs"
+}
+```
+
+Notes:
+- `runtime_config.json` is **not committed** (ignored by git).
+- `trace_runs_dir` can be absolute, or relative to the repository root.
+
 Detail protocol please refer to CommunicationMod.
 
 ## Testing
