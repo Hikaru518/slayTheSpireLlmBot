@@ -74,6 +74,14 @@ def _strip_code_fences(text: str) -> str:
     )
 
 
+def strip_code_fences(text: str) -> str:
+    """Public wrapper for code-fence stripping.
+
+    v0.3 InstructionList parsing wants to reuse the same fence cleanup behavior.
+    """
+    return _strip_code_fences(text)
+
+
 def _extract_first_json_object(text: str) -> dict[str, Any] | None:
     """Best-effort extraction of the first JSON object from a string."""
 
@@ -97,6 +105,14 @@ def _extract_first_json_object(text: str) -> dict[str, Any] | None:
         except Exception:
             continue
     return None
+
+
+def extract_first_json_object(text: str) -> dict[str, Any] | None:
+    """Public wrapper for first-JSON-object extraction.
+
+    Used by v0.3 strict JSON parsing for `{"action_list": [...], "reason": "..."}`.
+    """
+    return _extract_first_json_object(text)
 
 
 def _parse_action_reason(text: str) -> tuple[str, str]:
@@ -549,6 +565,8 @@ __all__ = [
     "DeepSeekClient",
     "OpenAIClient",
     "create_llm_client",
+    "strip_code_fences",
+    "extract_first_json_object",
 ]
 
 

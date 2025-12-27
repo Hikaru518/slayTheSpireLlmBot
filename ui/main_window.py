@@ -100,7 +100,8 @@ class MainWindow(tk.Tk):
         # Internal state for suggestion generation (set by gui_app.py)
         self._suggestion_generator = None
         self._current_state: dict[str, Any] | None = None
-        self._suggestion_future: Future[tuple[str, str]] | None = None
+        # v0.3: SuggestionGenerator returns a structured result with action_list/reason/errors.
+        self._suggestion_future: Future[Any] | None = None
         self._last_suggested_action: str = ""
         self._llm_configure_callback: Any = None
 
@@ -427,15 +428,41 @@ class MainWindow(tk.Tk):
         if self._suggestion_future is not None:
             if getattr(self._suggestion_future, "done", lambda: False)():
                 try:
-                    action, reason = self._suggestion_future.result(timeout=0)
-                    self.update_llm_suggestion(action, reason)
+                    result = self._suggestion_future.result(timeout=0)
+
+                    # v0.3: SuggestionGenerator returns a structured result:
+                    #   {"action_list": [...], "reason": "..."} (strict JSON)
+                    action_list = getattr(result, "action_list", None)
+                    errors = getattr(result, "errors", None)
+                    reason = getattr(result, "reason", "")
+
+                    first_action = ""
+                    if isinstance(action_list, list) and action_list and all(
+                        isinstance(x, str) for x in action_list
+                    ):
+                        first_action = (action_list[0] or "").strip()
+
+                    # If parse/validation errors exist, disable Use/Auto-run execution.
+                    has_errors = bool(errors) and isinstance(errors, list)
+                    if has_errors:
+                        first_action = ""
+                        # Include errors in reason for visibility (panel is parsed-only in v0.3 T4 scope).
+                        try:
+                            err_lines = "\n".join([f"- {e}" for e in errors if e])
+                        except Exception:
+                            err_lines = ""
+                        if err_lines:
+                            reason = (reason or "").strip()
+                            reason = (reason + "\n\nPARSE_ERROR:\n" + err_lines).strip()
+
+                    self.update_llm_suggestion(first_action, str(reason or ""))
 
                     # Auto-run: when suggestion completes, send it automatically.
                     if (
                         self._auto_run_enabled
                         and self._auto_run_phase == "waiting_suggestion"
                     ):
-                        cmd = (action or "").strip()
+                        cmd = (first_action or "").strip()
                         if cmd:
                             try:
                                 self.command_input.send_command_text(cmd)

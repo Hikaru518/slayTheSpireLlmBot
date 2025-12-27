@@ -12,6 +12,7 @@ This module must not print to stdout (stdout is protocol-only).
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 import logging
 import threading
 import time
@@ -20,13 +21,75 @@ import uuid
 
 from knowledge_base import KnowledgeBase
 from config import LLMRoutingConfig
-from llm_client import create_llm_client
+from llm_client import create_llm_client, extract_first_json_object, strip_code_fences
 from state_store import extract_prompt_entities
 from turn_history import TurnHistoryBuffer
 from transport import send_command
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SuggestionResultV03:
+    """v0.3 parsed suggestion result (strict JSON).
+
+    Schema (as requested):
+      {"action_list": [...], "reason": "..."}
+
+    Notes:
+    - `errors` is internal but used for UI gating and traceability.
+    - When `errors` is non-empty, callers must not auto-execute commands.
+    """
+
+    action_list: list[str]
+    reason: str
+    errors: list[str]
+    format: str = "instruction_list_v0_3"
+
+
+def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
+    """Strict JSON parser for v0.3 InstructionList.
+
+    Expected shape:
+      {"action_list": [<command_line_str>, ...], "reason": "<string>"}
+    """
+    errors: list[str] = []
+    cleaned = strip_code_fences(raw_text or "")
+
+    obj = extract_first_json_object(cleaned)
+    if obj is None:
+        return SuggestionResultV03(
+            action_list=[],
+            reason="",
+            errors=["LLM output is not a JSON object (strict mode)."],
+        )
+
+    if "action_list" not in obj:
+        errors.append("Missing required field: action_list")
+    if "reason" not in obj:
+        errors.append("Missing required field: reason")
+
+    action_list_raw = obj.get("action_list")
+    reason_raw = obj.get("reason")
+
+    action_list: list[str] = []
+    if isinstance(action_list_raw, list):
+        for i, x in enumerate(action_list_raw):
+            if not isinstance(x, str) or not x.strip():
+                errors.append(f"action_list[{i}] must be a non-empty string")
+                continue
+            action_list.append(x.strip())
+    else:
+        errors.append("action_list must be a list of strings")
+
+    reason = ""
+    if isinstance(reason_raw, str):
+        reason = reason_raw.strip()
+    else:
+        errors.append("reason must be a string")
+
+    return SuggestionResultV03(action_list=action_list, reason=reason, errors=errors)
 
 
 def _safe_dict(v: Any) -> dict[str, Any]:
@@ -268,7 +331,7 @@ class SuggestionGenerator:
             max_workers=1, thread_name_prefix="llm_suggestion"
         )
         self._lock = threading.Lock()
-        self._current_future: Future[tuple[str, str]] | None = None
+        self._current_future: Future[SuggestionResultV03] | None = None
         self._generation_id = 0
         self._last_submit_ts = 0.0
 
@@ -454,7 +517,7 @@ class SuggestionGenerator:
 
     def request_suggestion(
         self, state: dict[str, Any]
-    ) -> Future[tuple[str, str]] | None:
+    ) -> Future[SuggestionResultV03] | None:
         """Request an async suggestion for the given state.
 
         - If trigger conditions fail, returns None (no task submitted).
@@ -511,7 +574,7 @@ class SuggestionGenerator:
             except Exception:
                 pass
 
-        fut: Future[tuple[str, str]] = self._executor.submit(
+        fut: Future[SuggestionResultV03] = self._executor.submit(
             self._run_generation, gen_id, scene_type, state
         )
 
@@ -522,11 +585,15 @@ class SuggestionGenerator:
 
     def _run_generation(
         self, gen_id: int, scene_type: str, state: dict[str, Any]
-    ) -> tuple[str, str]:
+    ) -> SuggestionResultV03:
         # If a newer generation was requested, ignore this result.
         with self._lock:
             if gen_id != self._generation_id:
-                return "WAIT", "Cancelled due to newer state."
+                return SuggestionResultV03(
+                    action_list=[],
+                    reason="Cancelled due to newer state.",
+                    errors=["cancelled"],
+                )
 
         plan_id = f"plan_{uuid.uuid4().hex[:8]}"
         tr = self.trace_recorder
@@ -667,67 +734,102 @@ class SuggestionGenerator:
                     scene=scene_type,
                     plan_id=plan_id,
                     payload={
-                        "format": "single_action_v0_2",
-                        "action": "WAIT",
+                        "format": "instruction_list_v0_3",
+                        "action_list": [],
                         "reason": f"Suggestion generation failed: {e}",
                         "errors": [str(e)],
                     },
                 )
-            return "WAIT", f"Suggestion generation failed: {e}"
+            return SuggestionResultV03(
+                action_list=[],
+                reason=f"Suggestion generation failed: {e}",
+                errors=[str(e)],
+            )
 
         # Final guard: if stale, ignore result.
         with self._lock:
             if gen_id != self._generation_id:
-                return "WAIT", "Cancelled due to newer state."
+                return SuggestionResultV03(
+                    action_list=[],
+                    reason="Cancelled due to newer state.",
+                    errors=["cancelled"],
+                )
 
-        # Validate command against available_commands (case-insensitive).
+        # v0.3 strict JSON parse from raw output (do not rely on v0.2 (action, reason) parsing).
+        parsed = _parse_action_list_reason_strict_json(raw_holder.get("raw", ""))
+
+        # If strict parse fails, keep a helpful reason (use v0.2 reason if present).
+        if parsed.errors:
+            fallback_reason = (reason or "").strip()
+            if fallback_reason and not parsed.reason:
+                parsed = SuggestionResultV03(
+                    action_list=parsed.action_list,
+                    reason=fallback_reason,
+                    errors=parsed.errors,
+                )
+
+        # Validate commands against available_commands (case-insensitive).
         available = _safe_list(state.get("available_commands"))
         allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
-        verb = _command_name(action)
-        if allowed and verb and verb not in allowed:
-            return (
-                "WAIT",
-                f"Invalid suggested command '{action}' (verb='{verb}') not in available_commands={sorted(allowed)}.",
+        validation_errors: list[str] = []
+        normalized_actions: list[str] = []
+        for cmd in parsed.action_list:
+            verb = _command_name(cmd)
+            if not verb:
+                validation_errors.append(f"Invalid command (empty verb): {cmd!r}")
+                continue
+            if allowed and verb not in allowed:
+                validation_errors.append(
+                    f"Invalid suggested command {cmd!r} (verb={verb!r}) not in available_commands={sorted(allowed)}."
+                )
+                continue
+            normalized_actions.append(cmd.strip())
+
+        if validation_errors:
+            parsed = SuggestionResultV03(
+                action_list=[],
+                reason=parsed.reason,
+                errors=(parsed.errors + validation_errors),
             )
-
-        if not isinstance(action, str) or not action.strip():
-            return "WAIT", "LLM returned empty action."
-
-        action_out = action.strip()
-        reason_out = reason.strip() if isinstance(reason, str) else str(reason)
+        else:
+            parsed = SuggestionResultV03(
+                action_list=normalized_actions,
+                reason=parsed.reason,
+                errors=parsed.errors,
+            )
 
         if tr is not None:
             tr.record_parsed_result(
                 scene=scene_type,
                 plan_id=plan_id,
                 payload={
-                    "format": "single_action_v0_2",
-                    "action": action_out,
-                    "reason": reason_out,
-                    "errors": [],
+                    "format": "instruction_list_v0_3",
+                    "action_list": list(parsed.action_list),
+                    "reason": parsed.reason,
+                    "errors": list(parsed.errors),
                 },
             )
 
         # Record COMBAT-only per-turn suggestion history (same turn).
-        if scene_type == "COMBAT":
+        if scene_type == "COMBAT" and parsed.action_list and (not parsed.errors):
             with self._lock:
                 # Guard again in case generation id changed after validation.
                 if gen_id == self._generation_id:
                     self._combat_turn_history.reset_if_turn_changed(state)
                     # Enrich PLAY <index> with card name+uuid from this state's hand snapshot.
                     self._combat_turn_history.append_suggestion(
-                        action_out, reason_out, state
+                        parsed.action_list[0], parsed.reason, state
                     )
 
         logger.info(
-            "LLM suggestion result (scene_type=%s, gen_id=%s): action=%s reason=%s",
+            "LLM suggestion result (scene_type=%s, gen_id=%s): action_list_len=%d errors=%d",
             scene_type,
             gen_id,
-            action_out,
-            reason_out,
+            len(parsed.action_list),
+            len(parsed.errors),
         )
 
-        return action_out, reason_out
+        return parsed
 
 
 __all__ = ["SuggestionGenerator"]
