@@ -70,6 +70,9 @@ stderr.log
 # cursor related
 .cursor/
 
+# Cursor workspace files
+*.code-workspace
+
 
 # test
 /debug
