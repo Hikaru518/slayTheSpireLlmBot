@@ -37,12 +37,7 @@ def test_trace_recorder_writes_jsonl_and_blobs(tmp_path: Path) -> None:
         duration_ms=12,
     )
     tr.record_parsed_result(
-        payload={
-            "format": "single_action_v0_2",
-            "action": "WAIT",
-            "reason": "x",
-            "errors": [],
-        },
+        payload={"format": "single_action_v0_2", "action": "WAIT", "reason": "x", "errors": []},
         scene="COMBAT",
         plan_id=plan_id,
     )
@@ -71,9 +66,7 @@ def test_trace_recorder_writes_jsonl_and_blobs(tmp_path: Path) -> None:
                 assert (run.run_dir / p).exists()
 
 
-def test_transport_send_command_records_step_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_transport_send_command_records_step_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = create_trace_run(tmp_path / "trace_runs")
     tr = TraceRecorder(run, enabled=True)
     transport.set_trace_recorder(tr)
@@ -91,3 +84,4 @@ def test_transport_send_command_records_step_id(
     assert command_events[1]["step_id"] == 2
     assert command_events[0]["payload"]["command"] == "WAIT 123"
     assert command_events[1]["payload"]["command"] == "STATE"
+
