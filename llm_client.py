@@ -58,6 +58,7 @@ class LLMClient(ABC):
         prompt: str,
         *,
         stream_handler: Callable[[str, str], None] | None = None,
+        raw_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         """Generate the next action suggestion.
 
@@ -142,6 +143,7 @@ class DeepSeekClient(LLMClient):
         prompt: str,
         *,
         stream_handler: Callable[[str, str], None] | None = None,
+        raw_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
@@ -299,6 +301,13 @@ class DeepSeekClient(LLMClient):
             full_parts.append(content_text)
         full_text = "\n\n".join(full_parts).strip()
 
+        # Allow callers to capture the full raw output (for trace/replay).
+        if raw_output_handler is not None:
+            try:
+                raw_output_handler(full_text)
+            except Exception:
+                pass
+
         # For parsing/result: prefer content (reasoning is supplementary).
         parse_text = content_text or full_text
 
@@ -336,6 +345,7 @@ class OpenAIClient(LLMClient):
         prompt: str,
         *,
         stream_handler: Callable[[str, str], None] | None = None,
+        raw_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
@@ -479,6 +489,12 @@ class OpenAIClient(LLMClient):
             full_parts.append(content_text)
         full_text = "\n\n".join(full_parts).strip()
 
+        if raw_output_handler is not None:
+            try:
+                raw_output_handler(full_text)
+            except Exception:
+                pass
+
         parse_text = content_text or full_text
         if not parse_text:
             return "WAIT", "LLM response content is empty."
@@ -506,6 +522,7 @@ class AnthropicClient(LLMClient):
         prompt: str,
         *,
         stream_handler: Callable[[str, str], None] | None = None,
+        raw_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         raise NotImplementedError("AnthropicClient is not implemented in v0.2")
 

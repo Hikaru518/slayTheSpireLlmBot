@@ -55,6 +55,12 @@ dmypy.json
 # Local LLM config (contains secrets)
 llm_config.json
 
+# Local runtime config (no secrets, but machine-specific toggles)
+runtime_config.json
+
+# Trace runs (can be large; generated at runtime)
+trace_runs/
+
 # tmp files
 *.tmp
 *.bak

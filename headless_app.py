@@ -20,9 +20,11 @@ import time
 from typing import Any
 
 from config import BOT_LOG_DIR
+from config import get_trace_enabled, get_trace_runs_dir
 from knowledge_base import KnowledgeBase
 from logging_config import setup_logging
-from transport import StdinReaderThread, send_command, send_ready
+from trace_recorder import TraceRecorder, create_trace_run
+from transport import StdinReaderThread, send_command, send_ready, set_trace_recorder
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,21 @@ def _has_wait(available: Any) -> bool:
 
 def run_headless() -> None:
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.INFO, log_queue=None)
+
+    # v0.3 T1: Structured trace (default enabled). Anchor under repo root `trace_runs/`.
+    trace: TraceRecorder | None = None
+    if get_trace_enabled():
+        try:
+            trace = TraceRecorder(create_trace_run(get_trace_runs_dir()), enabled=True)
+        except Exception:
+            trace = None
+            logger.exception(
+                "Failed to initialize trace recorder (continuing without it)"
+            )
+    try:
+        set_trace_recorder(trace)
+    except Exception:
+        logger.exception("Failed to set trace recorder in transport")
 
     # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
     try:
@@ -101,5 +118,3 @@ def run_headless() -> None:
 
 
 __all__ = ["run_headless"]
-
-

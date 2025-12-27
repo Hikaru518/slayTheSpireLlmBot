@@ -17,6 +17,18 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
+_trace_recorder: Any | None = None
+
+
+def set_trace_recorder(recorder: Any | None) -> None:
+    """Set a process-wide trace recorder used by send_command().
+
+    We keep protocol writes explicit and small: send_ready/send_command remain the only
+    stdout write points. Tracing is best-effort and must never break protocol.
+    """
+    global _trace_recorder
+    _trace_recorder = recorder
+
 
 # Design note:
 # - We intentionally keep protocol writes as small, explicit functions (send_ready/send_command)
@@ -64,6 +76,13 @@ def send_command(command: str) -> None:
         sys.stdout.write(f"{command}\n")
         sys.stdout.flush()
         logger.debug(f"Sent command to stdout: {command}")
+        # Trace after successful write+flush only (step_id should reflect actually sent commands).
+        try:
+            tr = _trace_recorder
+            if tr is not None:
+                tr.record_command_sent(command=command)
+        except Exception:
+            pass
     except (IOError, OSError) as e:
         logger.error(f"Failed to send command '{command}': {e}", exc_info=True)
         raise

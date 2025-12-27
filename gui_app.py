@@ -16,6 +16,7 @@ from typing import Any
 from command_history import CommandHistory
 from config import BOT_LOG_DIR
 from config import get_llm_config
+from config import get_trace_enabled, get_trace_runs_dir
 from knowledge_base import KnowledgeBase
 from llm_client import create_llm_client
 from logging_config import setup_logging
@@ -23,7 +24,8 @@ from prompt_engine import PromptEngine
 from suggestion_generator import SuggestionGenerator
 from state_fields import StateField
 from state_store import extract_fields, update_state
-from transport import StdinReaderThread, send_ready
+from trace_recorder import TraceRecorder, create_trace_run
+from transport import StdinReaderThread, send_ready, set_trace_recorder
 from ui.main_window import MainWindow
 from ui.config_dialog import ConfigDialog
 from ui.types import ConnectionStatus, HandshakeStatus, StatusBarData
@@ -40,6 +42,22 @@ def run_gui() -> None:
 
     # Configure logging: stderr + file + GUI queue.
     setup_logging(log_dir=BOT_LOG_DIR, log_level=logging.DEBUG, log_queue=log_queue)
+
+    # v0.3 T1: Structured trace (default enabled). Anchor under repo root `trace_runs/`.
+    trace: TraceRecorder | None = None
+    if get_trace_enabled():
+        try:
+            trace = TraceRecorder(create_trace_run(get_trace_runs_dir()), enabled=True)
+        except Exception:
+            trace = None
+            logger.exception(
+                "Failed to initialize trace recorder (continuing without it)"
+            )
+    # Hook trace into protocol command sender (covers all stdout commands).
+    try:
+        set_trace_recorder(trace)
+    except Exception:
+        logger.exception("Failed to set trace recorder in transport")
 
     # Load knowledge base (v0.2 T1). This is logging-only and does not affect stdout protocol.
     kb = KnowledgeBase()
@@ -89,9 +107,12 @@ def run_gui() -> None:
                     knowledge_base=kb,
                     min_interval_seconds=1.0,
                     stream_handler=on_llm_stream,
+                    trace_recorder=trace,
                 )
                 window.set_suggestion_generator(suggestion_generator)
-                logger.info("LLM suggestion generator enabled (manual trigger via Refresh).")
+                logger.info(
+                    "LLM suggestion generator enabled (manual trigger via Refresh)."
+                )
             else:
                 window.set_suggestion_generator(None)
                 logger.info("LLM suggestion generator disabled (no API key).")

@@ -16,6 +16,7 @@ import logging
 import threading
 import time
 from typing import Any, Callable, Optional
+import uuid
 
 from knowledge_base import KnowledgeBase
 from state_store import extract_prompt_entities
@@ -242,11 +243,13 @@ class SuggestionGenerator:
         min_interval_seconds: float = 1.0,
         supported_screen_types: Optional[set[str]] = None,
         stream_handler: Callable[[str, str], None] | None = None,
+        trace_recorder: Any | None = None,
     ) -> None:
         self.prompt_engine = prompt_engine
         self.llm_client = llm_client
         self.knowledge_base = knowledge_base
         self.stream_handler = stream_handler
+        self.trace_recorder = trace_recorder
 
         self.min_interval_seconds = float(min_interval_seconds)
         self.supported_screen_types = (
@@ -492,7 +495,13 @@ class SuggestionGenerator:
             if gen_id != self._generation_id:
                 return "WAIT", "Cancelled due to newer state."
 
+        plan_id = f"plan_{uuid.uuid4().hex[:8]}"
+        tr = self.trace_recorder
+
         try:
+            if tr is not None:
+                tr.record_state_received(state=state, scene=scene_type, plan_id=plan_id)
+
             knowledge_payload: dict[str, Any] = {}
             if self.knowledge_base is not None:
                 if scene_type == "COMBAT":
@@ -539,6 +548,9 @@ class SuggestionGenerator:
                 runtime=runtime,
             )
 
+            if tr is not None:
+                tr.record_prompt_rendered(prompt=prompt, scene=scene_type, plan_id=plan_id)
+
             logger.info(
                 "LLM prompt (scene_type=%s, gen_id=%s):\n%s",
                 scene_type,
@@ -546,12 +558,47 @@ class SuggestionGenerator:
                 prompt,
             )
 
+            llm_started = time.time()
+            raw_holder: dict[str, str] = {"raw": ""}
+
+            def _on_raw_output(text: str) -> None:
+                if isinstance(text, str):
+                    raw_holder["raw"] = text
+
             action, reason = self.llm_client.generate_suggestion(
                 prompt,
                 stream_handler=lambda kind, text: self._emit_stream(gen_id, kind, text),
+                raw_output_handler=_on_raw_output,
             )
+
+            duration_ms = int((time.time() - llm_started) * 1000)
+            if tr is not None:
+                cfg = getattr(self.llm_client, "config", None)
+                provider = getattr(cfg, "provider", None) if cfg is not None else None
+                model = getattr(cfg, "model", None) if cfg is not None else None
+                base_url = getattr(cfg, "base_url", None) if cfg is not None else None
+                tr.record_llm_output(
+                    raw_text=raw_holder.get("raw", ""),
+                    scene=scene_type,
+                    plan_id=plan_id,
+                    provider=str(provider) if provider is not None else None,
+                    model=str(model) if model is not None else None,
+                    base_url=str(base_url) if base_url is not None else None,
+                    duration_ms=duration_ms,
+                )
         except Exception as e:
             logger.exception("Suggestion generation failed")
+            if tr is not None:
+                tr.record_parsed_result(
+                    scene=scene_type,
+                    plan_id=plan_id,
+                    payload={
+                        "format": "single_action_v0_2",
+                        "action": "WAIT",
+                        "reason": f"Suggestion generation failed: {e}",
+                        "errors": [str(e)],
+                    },
+                )
             return "WAIT", f"Suggestion generation failed: {e}"
 
         # Final guard: if stale, ignore result.
@@ -574,6 +621,18 @@ class SuggestionGenerator:
 
         action_out = action.strip()
         reason_out = reason.strip() if isinstance(reason, str) else str(reason)
+
+        if tr is not None:
+            tr.record_parsed_result(
+                scene=scene_type,
+                plan_id=plan_id,
+                payload={
+                    "format": "single_action_v0_2",
+                    "action": action_out,
+                    "reason": reason_out,
+                    "errors": [],
+                },
+            )
 
         # Record COMBAT-only per-turn suggestion history (same turn).
         if scene_type == "COMBAT":
