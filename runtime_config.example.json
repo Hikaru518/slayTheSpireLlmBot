@@ -1,5 +1,4 @@
 {
-  "trace_enabled": true,
-  "trace_runs_dir": "trace_runs"
+    "trace_enabled": true,
+    "trace_runs_dir": "trace_runs"
 }
-

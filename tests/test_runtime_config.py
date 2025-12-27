@@ -30,4 +30,3 @@ def test_runtime_config_trace_runs_dir(tmp_path: Path, monkeypatch) -> None:
 
     p = config.get_trace_runs_dir()
     assert p == tmp_path / "my_traces"
-

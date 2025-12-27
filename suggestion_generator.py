@@ -549,7 +549,9 @@ class SuggestionGenerator:
             )
 
             if tr is not None:
-                tr.record_prompt_rendered(prompt=prompt, scene=scene_type, plan_id=plan_id)
+                tr.record_prompt_rendered(
+                    prompt=prompt, scene=scene_type, plan_id=plan_id
+                )
 
             logger.info(
                 "LLM prompt (scene_type=%s, gen_id=%s):\n%s",

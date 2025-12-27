@@ -32,7 +32,7 @@ def _utc_now_iso() -> str:
 def _safe_filename(s: str) -> str:
     # Conservative filename sanitizer: keep common safe chars, replace others with '_'.
     out = []
-    for ch in (s or ""):
+    for ch in s or "":
         if ch.isalnum() or ch in ("-", "_", "."):
             out.append(ch)
         else:
@@ -260,4 +260,3 @@ __all__ = [
     "TraceRecorder",
     "create_trace_run",
 ]
-
