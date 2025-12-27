@@ -15,7 +15,7 @@ from typing import Any
 
 from command_history import CommandHistory
 from config import BOT_LOG_DIR
-from config import get_llm_config
+from config import get_llm_config, get_llm_routing_config
 from config import get_trace_enabled, get_trace_runs_dir
 from knowledge_base import KnowledgeBase
 from llm_client import create_llm_client
@@ -93,6 +93,7 @@ def run_gui() -> None:
             llm_cfg = get_llm_config()
             if llm_cfg.api_key:
                 client = create_llm_client(llm_cfg)
+                routing_cfg = get_llm_routing_config()
 
                 def on_llm_stream(kind: str, text: str) -> None:
                     # Called from background LLM worker thread; must be thread-safe and non-blocking.
@@ -104,6 +105,7 @@ def run_gui() -> None:
                 suggestion_generator = SuggestionGenerator(
                     prompt_engine=PromptEngine(),
                     llm_client=client,
+                    routing_config=routing_cfg,
                     knowledge_base=kb,
                     min_interval_seconds=1.0,
                     stream_handler=on_llm_stream,

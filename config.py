@@ -7,7 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Mapping, TypedDict, cast
 
 # Directory to store command log files.
 COMMAND_LOG_DIR: Path = Path("command_logs")
@@ -135,6 +135,74 @@ class LLMConfig:
     timeout_seconds: float = 180.0
 
 
+class LLMRoutingOverrides(TypedDict, total=False):
+    provider: str
+    model: str
+    base_url: str
+    temperature: float
+    max_tokens: int
+    timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class LLMRoutingConfig:
+    """v0.3 routing config: global defaults + per-scene overrides."""
+
+    global_config: LLMConfig
+    routing: dict[str, LLMRoutingOverrides]
+
+    def effective_config(self, scene: str | None) -> LLMConfig:
+        """Return effective config for a scene (global + routing overrides)."""
+        if scene is None:
+            return self.global_config
+        key = str(scene).strip().upper()
+        overrides = self.routing.get(key)
+        if not overrides:
+            return self.global_config
+
+        base = self.global_config
+        provider = _parse_provider(overrides.get("provider"), default=base.provider)
+        model = (
+            overrides.get("model").strip()
+            if isinstance(overrides.get("model"), str)
+            and overrides.get("model").strip()
+            else base.model
+        )
+        base_url = (
+            overrides.get("base_url").strip()
+            if isinstance(overrides.get("base_url"), str)
+            and overrides.get("base_url").strip()
+            else base.base_url
+        )
+
+        temperature = (
+            float(overrides["temperature"])
+            if "temperature" in overrides and overrides["temperature"] is not None
+            else base.temperature
+        )
+        max_tokens = (
+            int(overrides["max_tokens"])
+            if "max_tokens" in overrides and overrides["max_tokens"] is not None
+            else base.max_tokens
+        )
+        timeout_seconds = (
+            float(overrides["timeout_seconds"])
+            if "timeout_seconds" in overrides
+            and overrides["timeout_seconds"] is not None
+            else base.timeout_seconds
+        )
+
+        return LLMConfig(
+            provider=provider,
+            api_key=base.api_key,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            base_url=base_url,
+            timeout_seconds=timeout_seconds,
+        )
+
+
 def _parse_int_env(value: str | None, *, default: int) -> int:
     if value is None or value.strip() == "":
         return default
@@ -161,22 +229,26 @@ def _load_llm_config_file() -> dict[str, object]:
 
     if not LLM_CONFIG_PATH.exists():
         return {}
-    try:
-        with LLM_CONFIG_PATH.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict):
-            logger.warning(
-                "llm_config.json must be a JSON object (got %s)", type(data).__name__
-            )
-            return {}
-        return data  # type: ignore[return-value]
-    except Exception as e:
-        logger.warning("Failed to load llm_config.json: %s", e)
-        return {}
+
+    with LLM_CONFIG_PATH.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"llm_config.json must be a JSON object (got {type(data).__name__})"
+        )
+
+    # v0.3 schema (strict): if config file exists, it must include routing.
+    routing = data.get("routing")
+    if not isinstance(routing, dict):
+        raise ValueError(
+            "llm_config.json must include a 'routing' object (v0.3 schema)"
+        )
+
+    return data  # type: ignore[return-value]
 
 
 def save_llm_config(config: LLMConfig) -> None:
-    """Persist LLM config to `llm_config.json`.
+    """Persist LLM config to `llm_config.json` (v0.3 schema; strict).
 
     Notes:
     - This is a local dev convenience; it is intentionally simple/plaintext.
@@ -184,6 +256,35 @@ def save_llm_config(config: LLMConfig) -> None:
     """
     if not isinstance(config, LLMConfig):
         raise TypeError("config must be an LLMConfig")
+
+    # Note: v0.3 requires routing to exist. T8 will later allow editing per-scene routing
+    # from the GUI; until then we write a default routing that equals the global config.
+    routing: dict[str, object] = {
+        "COMBAT": {
+            "provider": config.provider,
+            "model": config.model,
+            "base_url": config.base_url,
+            "temperature": config.temperature,
+            "max_tokens": config.max_tokens,
+            "timeout_seconds": config.timeout_seconds,
+        },
+        "COMBAT_REWARD": {
+            "provider": config.provider,
+            "model": config.model,
+            "base_url": config.base_url,
+            "temperature": config.temperature,
+            "max_tokens": config.max_tokens,
+            "timeout_seconds": config.timeout_seconds,
+        },
+        "MAP": {
+            "provider": config.provider,
+            "model": config.model,
+            "base_url": config.base_url,
+            "temperature": config.temperature,
+            "max_tokens": config.max_tokens,
+            "timeout_seconds": config.timeout_seconds,
+        },
+    }
 
     data: dict[str, object] = {
         "provider": config.provider,
@@ -193,6 +294,7 @@ def save_llm_config(config: LLMConfig) -> None:
         "max_tokens": config.max_tokens,
         "base_url": config.base_url,
         "timeout_seconds": config.timeout_seconds,
+        "routing": routing,
     }
     try:
         with LLM_CONFIG_PATH.open("w", encoding="utf-8") as f:
@@ -296,6 +398,35 @@ def get_llm_config() -> LLMConfig:
     )
 
 
+def get_llm_routing_config() -> LLMRoutingConfig:
+    """Return v0.3 routing config (strict).
+
+    - If llm_config.json is missing, routing defaults to empty (global only).
+    - If llm_config.json exists, it must include a 'routing' object (v0.3 schema), or this raises.
+    - Environment variables override only the global defaults, not routing entries.
+    """
+    global_cfg = get_llm_config()
+
+    if not LLM_CONFIG_PATH.exists():
+        return LLMRoutingConfig(global_config=global_cfg, routing={})
+
+    file_cfg = _load_llm_config_file()
+    routing_obj = file_cfg.get("routing")
+    if not isinstance(routing_obj, dict):
+        # Should be unreachable due to strict loader.
+        raise ValueError("llm_config.json routing must be an object")
+
+    routing: dict[str, LLMRoutingOverrides] = {}
+    for k, v in routing_obj.items():
+        if not isinstance(k, str):
+            continue
+        if not isinstance(v, dict):
+            continue
+        routing[k.strip().upper()] = cast(LLMRoutingOverrides, v)
+
+    return LLMRoutingConfig(global_config=global_cfg, routing=routing)
+
+
 __all__ = [
     "BOT_LOG_DIR",
     "COMMAND_LOG_DIR",
@@ -305,7 +436,9 @@ __all__ = [
     "RUNTIME_CONFIG_PATH",
     "LLMConfig",
     "LLMProvider",
+    "LLMRoutingConfig",
     "get_llm_config",
+    "get_llm_routing_config",
     "get_trace_enabled",
     "get_trace_runs_dir",
     "save_llm_config",

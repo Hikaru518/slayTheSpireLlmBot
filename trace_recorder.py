@@ -32,7 +32,7 @@ def _utc_now_iso() -> str:
 def _safe_filename(s: str) -> str:
     # Conservative filename sanitizer: keep common safe chars, replace others with '_'.
     out = []
-    for ch in (s or ""):
+    for ch in s or "":
         if ch.isalnum() or ch in ("-", "_", "."):
             out.append(ch)
         else:
@@ -209,6 +209,38 @@ class TraceRecorder:
         except Exception:
             return
 
+    def record_routing_selected(
+        self,
+        *,
+        scene: str | None,
+        plan_id: str | None,
+        provider: str | None,
+        model: str | None,
+        base_url: str | None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        """Record the effective routing decision for this plan/scene."""
+        try:
+            self._append_event(
+                {
+                    "type": "routing_selected",
+                    "scene": scene,
+                    "plan_id": plan_id,
+                    "provider": provider,
+                    "model": model,
+                    "base_url": base_url,
+                    "payload": {
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "timeout_seconds": timeout_seconds,
+                    },
+                }
+            )
+        except Exception:
+            return
+
     def record_parsed_result(
         self, *, payload: dict[str, Any], scene: str | None, plan_id: str | None
     ) -> None:
@@ -260,4 +292,3 @@ __all__ = [
     "TraceRecorder",
     "create_trace_run",
 ]
-

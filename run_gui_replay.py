@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from command_history import CommandHistory
-from config import BOT_LOG_DIR, get_llm_config
+from config import BOT_LOG_DIR, get_llm_config, get_llm_routing_config
 from knowledge_base import KnowledgeBase
 from llm_client import create_llm_client
 from logging_config import setup_logging
@@ -108,9 +108,11 @@ def run_gui_replay(argv: list[str] | None = None) -> None:
         llm_cfg = get_llm_config()
         if llm_cfg.api_key:
             client = create_llm_client(llm_cfg)
+            routing_cfg = get_llm_routing_config()
             suggestion_generator = SuggestionGenerator(
                 prompt_engine=PromptEngine(),
                 llm_client=client,
+                routing_config=routing_cfg,
                 knowledge_base=kb,
                 min_interval_seconds=1.0,
             )

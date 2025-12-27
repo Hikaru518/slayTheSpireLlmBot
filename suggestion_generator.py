@@ -19,6 +19,8 @@ from typing import Any, Callable, Optional
 import uuid
 
 from knowledge_base import KnowledgeBase
+from config import LLMRoutingConfig
+from llm_client import create_llm_client
 from state_store import extract_prompt_entities
 from turn_history import TurnHistoryBuffer
 from transport import send_command
@@ -239,6 +241,8 @@ class SuggestionGenerator:
         *,
         prompt_engine: Any,
         llm_client: Any,
+        routing_config: LLMRoutingConfig | None = None,
+        llm_client_factory: Callable[[Any], Any] | None = None,
         knowledge_base: KnowledgeBase | None = None,
         min_interval_seconds: float = 1.0,
         supported_screen_types: Optional[set[str]] = None,
@@ -247,6 +251,8 @@ class SuggestionGenerator:
     ) -> None:
         self.prompt_engine = prompt_engine
         self.llm_client = llm_client
+        self.routing_config = routing_config
+        self.llm_client_factory = llm_client_factory or create_llm_client
         self.knowledge_base = knowledge_base
         self.stream_handler = stream_handler
         self.trace_recorder = trace_recorder
@@ -271,6 +277,33 @@ class SuggestionGenerator:
 
         # T6: Intent validation retry state
         self._intent_validation_failed: bool = False
+
+        # T2: per-effective-config LLM client cache
+        self._client_cache: dict[
+            tuple[object, object, object, object, object, object, object], Any
+        ] = {}
+
+    def _select_llm_client_for_scene(self, scene_type: str) -> Any:
+        """Return an LLM client for a scene based on routing_config (if present)."""
+        if self.routing_config is None:
+            return self.llm_client
+
+        cfg = self.routing_config.effective_config(scene_type)
+        key = (
+            getattr(cfg, "provider", None),
+            getattr(cfg, "model", None),
+            getattr(cfg, "base_url", None),
+            getattr(cfg, "temperature", None),
+            getattr(cfg, "max_tokens", None),
+            getattr(cfg, "timeout_seconds", None),
+            getattr(cfg, "api_key", None),
+        )
+        cached = self._client_cache.get(key)
+        if cached is not None:
+            return cached
+        client = self.llm_client_factory(cfg)
+        self._client_cache[key] = client
+        return client
 
     def _emit_stream(self, gen_id: int, kind: str, text: str) -> None:
         """Emit a stream event iff this generation is still current."""
@@ -502,6 +535,45 @@ class SuggestionGenerator:
             if tr is not None:
                 tr.record_state_received(state=state, scene=scene_type, plan_id=plan_id)
 
+            # T2: Select effective LLM config/client for this scene and record routing decision.
+            llm_client = self._select_llm_client_for_scene(scene_type)
+            if tr is not None:
+                cfg = getattr(llm_client, "config", None)
+                tr.record_routing_selected(
+                    scene=scene_type,
+                    plan_id=plan_id,
+                    provider=(
+                        str(getattr(cfg, "provider", None))
+                        if getattr(cfg, "provider", None) is not None
+                        else None
+                    ),
+                    model=(
+                        str(getattr(cfg, "model", None))
+                        if getattr(cfg, "model", None) is not None
+                        else None
+                    ),
+                    base_url=(
+                        str(getattr(cfg, "base_url", None))
+                        if getattr(cfg, "base_url", None) is not None
+                        else None
+                    ),
+                    temperature=(
+                        float(getattr(cfg, "temperature", 0.0))
+                        if getattr(cfg, "temperature", None) is not None
+                        else None
+                    ),
+                    max_tokens=(
+                        int(getattr(cfg, "max_tokens", 0))
+                        if getattr(cfg, "max_tokens", None) is not None
+                        else None
+                    ),
+                    timeout_seconds=(
+                        float(getattr(cfg, "timeout_seconds", 0.0))
+                        if getattr(cfg, "timeout_seconds", None) is not None
+                        else None
+                    ),
+                )
+
             knowledge_payload: dict[str, Any] = {}
             if self.knowledge_base is not None:
                 if scene_type == "COMBAT":
@@ -549,7 +621,9 @@ class SuggestionGenerator:
             )
 
             if tr is not None:
-                tr.record_prompt_rendered(prompt=prompt, scene=scene_type, plan_id=plan_id)
+                tr.record_prompt_rendered(
+                    prompt=prompt, scene=scene_type, plan_id=plan_id
+                )
 
             logger.info(
                 "LLM prompt (scene_type=%s, gen_id=%s):\n%s",
@@ -565,7 +639,7 @@ class SuggestionGenerator:
                 if isinstance(text, str):
                     raw_holder["raw"] = text
 
-            action, reason = self.llm_client.generate_suggestion(
+            action, reason = llm_client.generate_suggestion(
                 prompt,
                 stream_handler=lambda kind, text: self._emit_stream(gen_id, kind, text),
                 raw_output_handler=_on_raw_output,
@@ -573,7 +647,7 @@ class SuggestionGenerator:
 
             duration_ms = int((time.time() - llm_started) * 1000)
             if tr is not None:
-                cfg = getattr(self.llm_client, "config", None)
+                cfg = getattr(llm_client, "config", None)
                 provider = getattr(cfg, "provider", None) if cfg is not None else None
                 model = getattr(cfg, "model", None) if cfg is not None else None
                 base_url = getattr(cfg, "base_url", None) if cfg is not None else None
