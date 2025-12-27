@@ -22,6 +22,7 @@ import pytest
 # Import module under test (from project root)
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from suggestion_generator import SuggestionGenerator
+from config import LLMConfig, LLMRoutingConfig
 
 
 class FakePromptEngine:
@@ -57,6 +58,30 @@ class FakeLLMClient:
             # Block until released (lets us test cancellation/invalidation deterministically).
             self.gate.wait(timeout=2.0)
         return self.action, self.reason
+
+
+def _routing_cfg(
+    *,
+    global_model: str = "g0",
+    combat_model: str = "c0",
+    map_model: str = "m0",
+) -> LLMRoutingConfig:
+    global_cfg = LLMConfig(
+        provider="deepseek",
+        api_key="k",
+        model=global_model,
+        temperature=0.2,
+        max_tokens=123,
+        base_url="https://x",
+        timeout_seconds=10.0,
+    )
+    return LLMRoutingConfig(
+        global_config=global_cfg,
+        routing={
+            "COMBAT": {"model": combat_model},
+            "MAP": {"model": map_model},
+        },
+    )
 
 
 def _base_state(
@@ -264,6 +289,62 @@ class TestSuggestionGenerator:
             assert valid is False
             assert "invalid" in reason.lower()
             assert "type" in reason.lower()
+        finally:
+            gen.shutdown()
+
+    def test_scene_routing_selects_different_clients(self) -> None:
+        """T2: routing_config chooses different LLM clients per scene."""
+        pe = FakePromptEngine()
+
+        created: list[str] = []
+
+        def factory(cfg: LLMConfig) -> FakeLLMClient:
+            # Return different action so we can observe routing effect.
+            created.append(cfg.model)
+            if cfg.model == "c_model":
+                return FakeLLMClient(action="END", reason="combat")
+            if cfg.model == "m_model":
+                return FakeLLMClient(action="CHOOSE 0", reason="map")
+            return FakeLLMClient(action="WAIT", reason="default")
+
+        routing = _routing_cfg(global_model="g_model", combat_model="c_model", map_model="m_model")
+
+        gen = SuggestionGenerator(
+            prompt_engine=pe,
+            llm_client=FakeLLMClient(action="WAIT", reason="fallback"),
+            routing_config=routing,
+            llm_client_factory=factory,
+            min_interval_seconds=0,
+        )
+
+        try:
+            # MAP scene should use m_model client.
+            fut_map = gen.request_suggestion(_base_state(screen_type="MAP"))
+            assert fut_map is not None
+            action_map, reason_map = fut_map.result(timeout=2.0)
+            assert action_map == "CHOOSE 0"
+            assert reason_map == "map"
+
+            # COMBAT scene (screen_type NONE + room_phase COMBAT) should use c_model client.
+            combat_state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["end"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {"monsters": [{"intent": "ATTACK"}]},
+                },
+            }
+            fut_combat = gen.request_suggestion(combat_state)
+            assert fut_combat is not None
+            action_c, reason_c = fut_combat.result(timeout=2.0)
+            assert action_c == "END"
+            assert reason_c == "combat"
+
+            # Sanity: factory was invoked for both effective models.
+            assert "m_model" in created
+            assert "c_model" in created
         finally:
             gen.shutdown()
 

@@ -120,10 +120,57 @@ Use **Configure LLM...** in the bottom LLM panel to set:
 Saving writes to:
 - `slayTheSpireLlmBot/llm_config.json` (module directory; next to `config.py`)
 
+### v0.3 config schema (scene routing)
+
+`llm_config.json` uses a **strict v0.3 schema** and must include a top-level `routing` object.
+
+- Global fields at the top are the default (fallback).
+- `routing[SCENE]` overrides can be different per scene (routing is applied inside `SuggestionGenerator`).
+- Supported override keys per scene: `provider`, `model`, `base_url`, `temperature`, `max_tokens`, `timeout_seconds`.
+
+Example:
+
+```json
+{
+  "provider": "glm",
+  "api_key": "YOUR_KEY",
+  "model": "glm-4.7",
+  "base_url": "https://open.bigmodel.cn/api/paas/v4",
+  "temperature": 0.2,
+  "max_tokens": 512,
+  "timeout_seconds": 240.0,
+  "routing": {
+    "COMBAT": {
+      "provider": "deepseek",
+      "model": "deepseek-reasoner",
+      "base_url": "https://api.deepseek.com/v1",
+      "temperature": 0.2,
+      "max_tokens": 512,
+      "timeout_seconds": 180.0
+    },
+    "COMBAT_REWARD": {
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "base_url": "https://api.openai.com/v1",
+      "temperature": 0.2,
+      "max_tokens": 512,
+      "timeout_seconds": 180.0
+    },
+    "MAP": {
+      "provider": "glm",
+      "model": "glm-4.7",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "temperature": 0.2,
+      "max_tokens": 512,
+      "timeout_seconds": 240.0
+    }
+  }
+}
+```
+
 ### Environment variable overrides
 
 At runtime, environment variables override file config:
-- `STS_LLM_PROVIDER`: `deepseek|openai`
 - `STS_LLM_PROVIDER`: `deepseek|openai|glm`
 - `STS_LLM_API_KEY`
 - `STS_LLM_MODEL`
@@ -131,6 +178,9 @@ At runtime, environment variables override file config:
 - `STS_LLM_MAX_TOKENS`
 - `STS_LLM_BASE_URL`
 - `STS_LLM_TIMEOUT_SECONDS`
+
+Notes:
+- These env vars override the **global defaults** only. They do not override `routing[scene]`.
 
 ## LLM suggestion panel (GUI)
 
