@@ -71,7 +71,9 @@ class PromptTemplateLoader:
         p = (self.base_dir / rel_path).resolve()
         return self._load_expanded_path(p, stack=[])
 
-    def render_text(self, template_text: str, vars: dict[str, str] | None = None) -> str:
+    def render_text(
+        self, template_text: str, vars: dict[str, str] | None = None
+    ) -> str:
         """Substitute `{{var:name}}` placeholders in the already-expanded template text."""
         vars = vars or {}
 
@@ -420,7 +422,10 @@ class PromptEngine:
 
     def _get_static_instructions(self) -> str:
         """Get the static instruction block (KV-cache friendly, shared across scenes)."""
-        if isinstance(self._shared_static_template, str) and self._shared_static_template.strip():
+        if (
+            isinstance(self._shared_static_template, str)
+            and self._shared_static_template.strip()
+        ):
             return self._shared_static_template.strip()
         return "\n".join(
             [
@@ -476,7 +481,10 @@ class PromptEngine:
 
     def _get_combat_static_instructions(self) -> str:
         """Get COMBAT-only static instructions (aligned with docs/prompts/combat_prompt.md)."""
-        if isinstance(self._combat_static_template, str) and self._combat_static_template.strip():
+        if (
+            isinstance(self._combat_static_template, str)
+            and self._combat_static_template.strip()
+        ):
             return self._template_loader.render_text(
                 self._combat_static_template,
                 vars={"gameplay_knowledge_block": self._gameplay_knowledge_block},
@@ -708,7 +716,7 @@ class PromptEngine:
                 out.append(row)
             return out
 
-        # Hand cards (1-based indices for PLAY).
+        # Hand cards (uuid-based for PLAY; do NOT expose positional indices, which drift).
         hand_out: list[dict[str, Any]] = []
         used_card_names: list[str] = []
         for i, c in enumerate(hand_cs):
@@ -717,10 +725,14 @@ class PromptEngine:
             name = _safe_str(c.get("name"))
             if name == "N/A":
                 continue
+            card_uuid = c.get("uuid")
+            if not isinstance(card_uuid, str) or not card_uuid.strip():
+                # If uuid is missing, omit the card to avoid producing unusable PLAY actions.
+                continue
             used_card_names.append(name)
             hand_out.append(
                 {
-                    "card_index": i + 1,
+                    "uuid": card_uuid.strip(),
                     "name": name,
                     "cost": c.get("cost"),
                     "requires_target": c.get("has_target"),

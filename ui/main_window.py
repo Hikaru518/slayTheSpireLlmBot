@@ -103,6 +103,8 @@ class MainWindow(tk.Tk):
         # v0.3: SuggestionGenerator returns a structured result with action_list/reason/errors.
         self._suggestion_future: Future[Any] | None = None
         self._last_suggested_action: str = ""
+        # v0.3 (breaking): keep the structured actions for manual Use + auto-run.
+        self._last_suggested_actions: list[dict[str, Any]] = []
         self._llm_configure_callback: Any = None
 
         # Auto-run state machine (GUI-only, runs on Tk main thread)
@@ -111,6 +113,16 @@ class MainWindow(tk.Tk):
         self._auto_run_waiting_since: float | None = None
         self._auto_run_timeout_seconds: float = 60.0
         self._state_seq: int = 0
+        # v0.3 T5: When COMBAT suggestion returns action_list, we execute it as a queue.
+        # We intentionally do NOT implement program-side stop rules; the LLM decides list length.
+        # Safety guards are handled by ready/in_game/scene gating.
+        self._auto_run_pending_commands: list[dict[str, Any]] = []
+
+        # Manual multi-step execution (user clicked "Use Suggestion").
+        # This mirrors auto-run's "one action per state" behavior, but is only active
+        # for the remainder of the most recently-used action_list.
+        self._manual_run_phase: str = "idle"  # idle|waiting_next_state
+        self._manual_run_pending_actions: list[dict[str, Any]] = []
 
         # Bottom command input
         self.command_input_frame = ttk.LabelFrame(
@@ -166,6 +178,10 @@ class MainWindow(tk.Tk):
                 self._llm_panel.handle_stream_event("reset", "")
             except Exception:
                 pass
+            try:
+                self._llm_panel.update_action_list([])
+            except Exception:
+                pass
             self._llm_panel.apply_state(
                 LLMPanelState(
                     action=self._last_suggested_action,
@@ -209,6 +225,9 @@ class MainWindow(tk.Tk):
                 can_use=bool(self._last_suggested_action),
             )
 
+        # Manual multi-step execution progression hooks.
+        self._manual_run_on_state_update(state)
+
         # Auto-run progression hooks.
         self._auto_run_on_state_update(state)
 
@@ -226,6 +245,7 @@ class MainWindow(tk.Tk):
             # Reset state machine and attempt to start immediately if possible.
             self._auto_run_phase = "idle"
             self._auto_run_waiting_since = None
+            self._auto_run_pending_commands = []
             self._llm_panel.set_status(
                 status_text="Auto-run: ON",
                 status_kind="ok",
@@ -237,6 +257,7 @@ class MainWindow(tk.Tk):
             # User turned it off: reset state.
             self._auto_run_phase = "idle"
             self._auto_run_waiting_since = None
+            self._auto_run_pending_commands = []
             # Restore normal panel status based on current state (without synthesizing a new state).
             if self._current_state is None:
                 self._llm_panel.set_status(
@@ -262,6 +283,7 @@ class MainWindow(tk.Tk):
         self._auto_run_enabled = False
         self._auto_run_phase = "idle"
         self._auto_run_waiting_since = None
+        self._auto_run_pending_commands = []
 
         # Best-effort cancel any in-flight generation.
         try:
@@ -293,6 +315,87 @@ class MainWindow(tk.Tk):
         except Exception:
             pass
 
+    def _manual_run_on_state_update(self, state: dict[str, Any] | None) -> None:
+        """Advance manual (user-initiated) multi-step execution on each new state."""
+        if self._manual_run_phase != "waiting_next_state":
+            return
+        if state is None:
+            return
+        if state.get("in_game") is not True:
+            # Left game; drop pending.
+            self._manual_run_phase = "idle"
+            self._manual_run_pending_actions = []
+            return
+        if state.get("ready_for_command") is not True:
+            # Still animating/processing previous command.
+            return
+
+        # If we left COMBAT, drop remaining steps (manual run does NOT auto-refresh).
+        if not self._is_combat_state(state):
+            self._manual_run_phase = "idle"
+            self._manual_run_pending_actions = []
+            # Restore normal panel status.
+            self._llm_panel.set_status(
+                status_text="LLM: ready",
+                status_kind=(
+                    "ok" if self._suggestion_generator is not None else "disabled"
+                ),
+                can_refresh=self._suggestion_generator is not None
+                and self._current_state is not None,
+                can_use=bool(self._last_suggested_action),
+            )
+            return
+
+        if not self._manual_run_pending_actions:
+            # Completed the list; manual run does NOT auto-refresh.
+            self._manual_run_phase = "idle"
+            self._llm_panel.set_status(
+                status_text="LLM: ready",
+                status_kind=(
+                    "ok" if self._suggestion_generator is not None else "disabled"
+                ),
+                can_refresh=self._suggestion_generator is not None
+                and self._current_state is not None,
+                can_use=bool(self._last_suggested_action),
+            )
+            return
+
+        act = self._manual_run_pending_actions.pop(0)
+        if not isinstance(act, dict):
+            return
+        if self._current_state is None:
+            return
+        cmd = self._action_obj_to_command(self._current_state, act)
+        if not cmd:
+            # Cannot resolve (most likely PLAY uuid not in current hand). Drop the rest (manual run does NOT auto-refresh).
+            self._manual_run_phase = "idle"
+            self._manual_run_pending_actions = []
+            self._llm_panel.set_status(
+                status_text="LLM: ready",
+                status_kind=(
+                    "ok" if self._suggestion_generator is not None else "disabled"
+                ),
+                can_refresh=self._suggestion_generator is not None
+                and self._current_state is not None,
+                can_use=bool(self._last_suggested_action),
+            )
+            return
+        try:
+            self.command_input.send_command_text(cmd)
+            # Stay in waiting_next_state until the next state arrives.
+            self._manual_run_phase = "waiting_next_state"
+            self._llm_panel.set_status(
+                status_text="Manual run: waiting for next state...",
+                status_kind="loading",
+                can_refresh=False,
+                can_use=False,
+                action=cmd,
+            )
+        except Exception:
+            logger.exception("Failed to send manual next action")
+            self._manual_run_phase = "idle"
+            self._manual_run_pending_actions = []
+
     def _auto_run_on_state_update(self, state: dict[str, Any] | None) -> None:
         """Advance auto-run state machine on each new state."""
         if not self._auto_run_enabled:
@@ -306,10 +409,24 @@ class MainWindow(tk.Tk):
             self._stop_auto_run("in_game is false (left game)")
             return
 
-        # If we were waiting for next state, any new state clears that wait.
+        # If we were waiting for next state, a new state means the previous command returned.
+        # If we still have pending commands (COMBAT action_list), continue executing them
+        # one-by-one, but only when ready_for_command is true.
         if self._auto_run_phase == "waiting_next_state":
-            self._auto_run_phase = "idle"
             self._auto_run_waiting_since = None
+            if self._auto_run_pending_commands:
+                # Only act when the mod says it is ready for a command.
+                if state.get("ready_for_command") is not True:
+                    return
+                # T5 scope: only multi-command execution in COMBAT; if we left COMBAT, drop the rest.
+                if not self._is_combat_state(state):
+                    self._auto_run_pending_commands = []
+                    self._auto_run_phase = "idle"
+                else:
+                    self._auto_run_send_next_pending_command()
+                    return
+            # No pending commands: proceed normally (may trigger a new suggestion).
+            self._auto_run_phase = "idle"
 
         # If already generating, do not start another.
         if self._auto_run_phase == "waiting_suggestion":
@@ -331,6 +448,166 @@ class MainWindow(tk.Tk):
         # If no future was created (trigger skipped), go back to idle and wait for next state.
         if self._suggestion_future is None:
             self._auto_run_phase = "idle"
+
+    def _is_combat_state(self, state: dict[str, Any]) -> bool:
+        """Best-effort COMBAT scene detection (matches SuggestionGenerator's NONE->COMBAT rule)."""
+        game_state = state.get("game_state")
+        if not isinstance(game_state, dict):
+            return False
+        screen_type = str(game_state.get("screen_type", "")).strip().upper()
+        if screen_type and screen_type != "NONE":
+            return screen_type == "COMBAT"
+        room_phase = str(game_state.get("room_phase", "")).strip().upper()
+        return room_phase == "COMBAT"
+
+    def _resolve_hand_index_by_uuid(self, state: dict[str, Any], card_uuid: str) -> int | None:
+        gs = state.get("game_state")
+        if not isinstance(gs, dict):
+            return None
+        cs = gs.get("combat_state")
+        if not isinstance(cs, dict):
+            return None
+        hand = cs.get("hand")
+        if not isinstance(hand, list):
+            return None
+        u = (card_uuid or "").strip()
+        if not u:
+            return None
+        for i, c in enumerate(hand):
+            if not isinstance(c, dict):
+                continue
+            cu = c.get("uuid")
+            if isinstance(cu, str) and cu.strip() == u:
+                # Protocol: CardIndex is 1-based; special case 0 means the 10th card.
+                idx = i + 1
+                return 0 if idx == 10 else idx
+        return None
+
+    def _action_obj_to_command(self, state: dict[str, Any], action: dict[str, Any]) -> str | None:
+        t = str(action.get("type", "")).strip().upper()
+        if t == "PLAY":
+            cu = action.get("card_uuid")
+            if not isinstance(cu, str) or not cu.strip():
+                return None
+            idx = self._resolve_hand_index_by_uuid(state, cu)
+            if idx is None:
+                return None
+            ti = action.get("target_index")
+            if isinstance(ti, int):
+                return f"PLAY {idx} {ti}"
+            return f"PLAY {idx}"
+        if t == "END":
+            return "END"
+        if t == "WAIT":
+            frames = action.get("frames")
+            if isinstance(frames, int):
+                return f"WAIT {frames}"
+            return "WAIT"
+        if t == "CHOOSE":
+            if isinstance(action.get("choice_index"), int):
+                return f"CHOOSE {int(action['choice_index'])}"
+            cn = action.get("choice_name")
+            if isinstance(cn, str) and cn.strip():
+                return f"CHOOSE {cn.strip()}"
+            return None
+        if t in ("SKIP", "PROCEED", "CONFIRM", "RETURN", "CANCEL", "LEAVE", "STATE"):
+            return t
+        if t == "POTION":
+            mode = action.get("mode")
+            slot = action.get("slot")
+            if not isinstance(mode, str) or not isinstance(slot, int):
+                return None
+            ti = action.get("target_index")
+            if isinstance(ti, int):
+                return f"POTION {mode.strip()} {slot} {ti}"
+            return f"POTION {mode.strip()} {slot}"
+        return None
+
+    def _action_obj_to_display_line(
+        self, state: dict[str, Any], action: dict[str, Any]
+    ) -> str:
+        """Best-effort user-friendly action display.
+
+        Prefer a concrete executable command (e.g., PLAY 2 0). If it can't be resolved
+        (e.g., PLAY uuid not found in current hand), fall back to a stable representation.
+        """
+        cmd = self._action_obj_to_command(state, action)
+        if isinstance(cmd, str) and cmd.strip():
+            return cmd.strip()
+
+        t = str(action.get("type", "")).strip().upper()
+        if t == "PLAY":
+            cu = action.get("card_uuid")
+            ti = action.get("target_index")
+            if isinstance(cu, str) and cu.strip():
+                if isinstance(ti, int):
+                    return f"PLAY_UUID {cu.strip()} {ti}"
+                return f"PLAY_UUID {cu.strip()}"
+            return "PLAY_UUID <missing>"
+        if t == "POTION":
+            mode = action.get("mode")
+            slot = action.get("slot")
+            ti = action.get("target_index")
+            if isinstance(mode, str) and isinstance(slot, int):
+                if isinstance(ti, int):
+                    return f"POTION {mode.strip()} {slot} {ti}"
+                return f"POTION {mode.strip()} {slot}"
+            return "POTION <invalid>"
+        if t == "WAIT":
+            frames = action.get("frames")
+            if isinstance(frames, int):
+                return f"WAIT {frames}"
+            return "WAIT"
+        if t == "CHOOSE":
+            if isinstance(action.get("choice_index"), int):
+                return f"CHOOSE {int(action['choice_index'])}"
+            cn = action.get("choice_name")
+            if isinstance(cn, str) and cn.strip():
+                return f"CHOOSE {cn.strip()}"
+            return "CHOOSE <missing>"
+        if t in (
+            "END",
+            "SKIP",
+            "PROCEED",
+            "CONFIRM",
+            "RETURN",
+            "CANCEL",
+            "LEAVE",
+            "STATE",
+        ):
+            return t
+        return t or "<missing type>"
+
+    def _auto_run_send_next_pending_command(self) -> None:
+        """Resolve+send the next queued action and transition back to waiting_next_state."""
+        if not self._auto_run_pending_commands:
+            return
+        act = self._auto_run_pending_commands.pop(0)
+        if not isinstance(act, dict):
+            return
+        if self._current_state is None:
+            return
+        cmd = self._action_obj_to_command(self._current_state, act)
+        if not cmd:
+            # Cannot resolve (most likely PLAY uuid not in current hand). Drop queue and re-plan.
+            self._auto_run_pending_commands = []
+            self._auto_run_phase = "idle"
+            # Try to re-trigger suggestion immediately if still in a valid state.
+            self._auto_run_on_state_update(self._current_state)
+            return
+        try:
+            self.command_input.send_command_text(cmd)
+            self._auto_run_phase = "waiting_next_state"
+            self._auto_run_waiting_since = time.time()
+            self._llm_panel.set_status(
+                status_text="Auto-run: waiting for next state...",
+                status_kind="loading",
+                can_refresh=False,
+                can_use=False,
+                action=cmd,
+            )
+        except Exception as e:
+            self._stop_auto_run(f"Failed to send command: {e}")
 
     def set_llm_configure_callback(self, callback: Any) -> None:
         """Set callback invoked when user clicks Configure LLM..."""
@@ -359,6 +636,10 @@ class MainWindow(tk.Tk):
         # Clear previous stream output immediately on user-triggered refresh.
         try:
             self._llm_panel.handle_stream_event("reset", "")
+        except Exception:
+            pass
+        try:
+            self._llm_panel.update_action_list([])
         except Exception:
             pass
 
@@ -436,16 +717,17 @@ class MainWindow(tk.Tk):
                     errors = getattr(result, "errors", None)
                     reason = getattr(result, "reason", "")
 
-                    first_action = ""
-                    if isinstance(action_list, list) and action_list and all(
-                        isinstance(x, str) for x in action_list
-                    ):
-                        first_action = (action_list[0] or "").strip()
+                    # v0.3 display: "current action" should be the concrete next command when possible.
+                    current_action_display = ""
+                    can_use = False
+                    action_list_lines: list[str] = []
 
                     # If parse/validation errors exist, disable Use/Auto-run execution.
                     has_errors = bool(errors) and isinstance(errors, list)
                     if has_errors:
-                        first_action = ""
+                        self._last_suggested_actions = []
+                        current_action_display = ""
+                        can_use = False
                         # Include errors in reason for visibility (panel is parsed-only in v0.3 T4 scope).
                         try:
                             err_lines = "\n".join([f"- {e}" for e in errors if e])
@@ -455,30 +737,82 @@ class MainWindow(tk.Tk):
                             reason = (reason or "").strip()
                             reason = (reason + "\n\nPARSE_ERROR:\n" + err_lines).strip()
 
-                    self.update_llm_suggestion(first_action, str(reason or ""))
+                    # Keep structured actions for manual Use + auto-run.
+                    if isinstance(action_list, list) and all(isinstance(x, dict) for x in action_list):
+                        self._last_suggested_actions = list(action_list)
+                    else:
+                        self._last_suggested_actions = []
+
+                    # Build UI display values from the structured actions.
+                    if self._current_state is not None and self._last_suggested_actions:
+                        first = self._last_suggested_actions[0]
+                        if isinstance(first, dict):
+                            current_action_display = self._action_obj_to_display_line(
+                                self._current_state, first
+                            )
+                            can_use = bool(
+                                self._action_obj_to_command(self._current_state, first)
+                            )
+                        action_list_lines = [
+                            f"{i+1}. {self._action_obj_to_display_line(self._current_state, a)}"
+                            for i, a in enumerate(self._last_suggested_actions)
+                            if isinstance(a, dict)
+                        ]
+
+                    self.update_llm_suggestion(
+                        current_action_display,
+                        str(reason or ""),
+                        can_use=can_use,
+                        action_list_lines=action_list_lines,
+                    )
 
                     # Auto-run: when suggestion completes, send it automatically.
                     if (
                         self._auto_run_enabled
                         and self._auto_run_phase == "waiting_suggestion"
                     ):
-                        cmd = (first_action or "").strip()
-                        if cmd:
-                            try:
-                                self.command_input.send_command_text(cmd)
-                                self._auto_run_phase = "waiting_next_state"
-                                self._auto_run_waiting_since = time.time()
-                                self._llm_panel.set_status(
-                                    status_text="Auto-run: waiting for next state...",
-                                    status_kind="loading",
-                                    can_refresh=False,
-                                    can_use=False,
-                                )
-                            except Exception as e:
-                                self._stop_auto_run(f"Failed to send command: {e}")
-                        else:
-                            # Nothing to send; return to idle and wait for next state.
+                        if has_errors:
                             self._auto_run_phase = "idle"
+                        else:
+                            # T5: In COMBAT, execute the full action_list as a queue.
+                            is_combat = (
+                                self._current_state is not None
+                                and self._is_combat_state(self._current_state)
+                            )
+                            if isinstance(action_list, list) and all(isinstance(x, dict) for x in action_list):
+                                acts = list(action_list)
+                            else:
+                                acts = []
+
+                            if not acts:
+                                self._auto_run_phase = "idle"
+                            elif is_combat:
+                                self._auto_run_pending_commands = list(acts)
+                                self._auto_run_send_next_pending_command()
+                            else:
+                                # Non-COMBAT: send only the first action.
+                                self._auto_run_pending_commands = []
+                                if self._current_state is None:
+                                    self._auto_run_phase = "idle"
+                                    return
+                                cmd = self._action_obj_to_command(self._current_state, acts[0])
+                                if not cmd:
+                                    self._auto_run_phase = "idle"
+                                    return
+                                self._auto_run_pending_commands = []
+                                try:
+                                    self.command_input.send_command_text(cmd)
+                                    self._auto_run_phase = "waiting_next_state"
+                                    self._auto_run_waiting_since = time.time()
+                                    self._llm_panel.set_status(
+                                        status_text="Auto-run: waiting for next state...",
+                                        status_kind="loading",
+                                        can_refresh=False,
+                                        can_use=False,
+                                        action=cmd,
+                                    )
+                                except Exception as e:
+                                    self._stop_auto_run(f"Failed to send command: {e}")
                 except Exception as e:
                     if self._auto_run_enabled:
                         self._stop_auto_run(f"LLM error: {e}")
@@ -525,19 +859,55 @@ class MainWindow(tk.Tk):
                     f"Timed out waiting for next state ({self._auto_run_timeout_seconds:.0f}s)"
                 )
 
-    def update_llm_suggestion(self, action: str, reason: str) -> None:
+    def update_llm_suggestion(
+        self,
+        action: str,
+        reason: str,
+        *,
+        can_use: bool | None = None,
+        action_list_lines: list[str] | None = None,
+    ) -> None:
         """Update the LLM suggestion placeholder (call on the Tk main thread)."""
         self._last_suggested_action = (action or "").strip()
-        self._llm_panel.update_suggestion(action, reason)
+        self._llm_panel.update_suggestion(
+            action,
+            reason,
+            can_use=can_use,
+            action_list_lines=action_list_lines,
+        )
 
     def _on_use_suggestion_clicked(self) -> None:
         """Send the last suggested action via protocol transport."""
-        action = (self._last_suggested_action or "").strip()
-        if not action:
+        if self._current_state is None:
+            return
+        if not self._last_suggested_actions:
+            return
+        first = self._last_suggested_actions[0]
+        if not isinstance(first, dict):
+            return
+        cmd = self._action_obj_to_command(self._current_state, first)
+        if not cmd:
             return
         try:
             # Reuse command input's history + file logging path.
-            self.command_input.send_command_text(action)
+            self.command_input.send_command_text(cmd)
+            # Manual multi-step execution: if in COMBAT and we have more actions, keep going
+            # one-per-state (same safety model as auto-run).
+            if self._is_combat_state(self._current_state) and len(self._last_suggested_actions) > 1:
+                rest = [
+                    a
+                    for a in self._last_suggested_actions[1:]
+                    if isinstance(a, dict)
+                ]
+                self._manual_run_pending_actions = rest
+                self._manual_run_phase = "waiting_next_state"
+                self._llm_panel.set_status(
+                    status_text="Manual run: waiting for next state...",
+                    status_kind="loading",
+                    can_refresh=False,
+                    can_use=False,
+                    action=cmd,
+                )
         except Exception:
             logger.exception("Failed to send suggested action")
 

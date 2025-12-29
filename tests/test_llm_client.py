@@ -185,6 +185,34 @@ class TestDeepSeekClient:
         assert any(k == "reasoning" and "play safe" in t for k, t in events)
         assert any(k == "content" and "Keep going" in t for k, t in events)
 
+    def test_action_list_json_does_not_get_truncated_to_inner_action(
+        self, monkeypatch: "MonkeyPatch"
+    ) -> None:
+        """Regression: v0.3 action_list JSON should not be reduced to the last inner action object."""
+
+        # This simulates a provider returning the final JSON with nested action objects.
+        # The legacy parser should NOT end up with reason being just the last inner {"type":"PLAY",...}.
+        content = (
+            "{\n"
+            '  "action_list": [\n'
+            '    {"type":"POTION","mode":"use","slot":0},\n'
+            '    {"type":"PLAY","card_uuid":"u1"},\n'
+            '    {"type":"PLAY","card_uuid":"u2"}\n'
+            "  ],\n"
+            '  "reason": "do potion then play"\n'
+            "}\n"
+        )
+
+        def fake_create(**kwargs: Any) -> Any:
+            return _completion_with_content(content)
+
+        _install_fake_openai(monkeypatch, create_impl=fake_create)
+
+        client = DeepSeekClient(LLMConfig(provider="deepseek", api_key="k"))
+        action, reason = client.generate_suggestion("prompt")
+        assert action == "WAIT"
+        assert reason == "do potion then play"
+
     def test_timeout_returns_wait(self, monkeypatch: "MonkeyPatch") -> None:
         """Test 5: SDK timeout returns WAIT with a readable reason."""
 

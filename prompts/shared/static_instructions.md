@@ -4,55 +4,101 @@ You must suggest the next action(s) as a short list of executable commands.
 
 Output format (strict):
 Return ONLY a JSON object with exactly these keys:
-{"action_list": ["<COMMAND>", "..."], "reason": "<SHORT_REASON>"}.
+{"action_list": [<ACTION_OBJECT>, ...], "reason": "<SHORT_REASON>"}.
 Do NOT include markdown code fences.
 Do NOT output any other text before/after the JSON.
 Do NOT include extra keys.
 
 Rules for action_list:
-- action_list is a list of command lines (strings). Each element must be an exact command you want to execute.
+- action_list is a list of ACTION OBJECTs (JSON objects). Each element describes one command.
 - Use only commands that appear in available_commands (case-insensitive).
-- If you are unsure, set action_list to ["WAIT"] (do not leave it empty).
-- You decide when the list ends. If you want to end the turn, include "END" as a command line.
+- If you are unsure, output a WAIT action object (do not leave action_list empty).
+- You decide when the list ends. If you want to end the turn, include an END action object.
 
-Command Specifications (authoritative: CommunicationMod/docs/API_REFERENCE.md):
+Action object schema (strict, required):
+- Every action object MUST have a string field: "type"
+- Do NOT include any extra keys beyond what the type requires.
+
+Supported action types (general):
+- {"type":"WAIT","frames":60}              # frames is optional; default is OK
+- {"type":"CHOOSE","choice_index":0}       # or {"type":"CHOOSE","choice_name":"..."}
+- {"type":"SKIP"} / {"type":"PROCEED"} / {"type":"CONFIRM"} / {"type":"RETURN"} / {"type":"CANCEL"} / {"type":"LEAVE"}
+- {"type":"STATE"}
+- {"type":"POTION","mode":"use","slot":0,"target_index":0}   # target_index optional
+
+Command Specifications:
 - Commands are case-insensitive, but you should output canonical command text.
 - Only use commands that appear in available_commands (case-insensitive).
 
-- START <PlayerClass> [AscensionLevel] [Seed]
-  - PlayerClass: IRONCLAD | SILENT (or THE_SILENT) | DEFECT | WATCHER
-  - AscensionLevel: 0-20 (optional), Seed: optional
+ACTION OBJECT types and their strict JSON schema
 
-- PLAY <CardIndex> [TargetIndex]
-  - CardIndex is 1-based for hand positions; special case: 0 means the 10th card.
-  - TargetIndex is 0-based (only for cards requiring a target).
+// Top-level output:
+//   {
+//     "action_list": [ <ACTION_OBJECT>, ... ],
+//     "reason": "<SHORT_REASON>"
+//   }
+// For action object: 
+// - NO extra keys or fields; 
+// - NO markdown/codefences; NO other text.
 
-- END
+// Supported ACTION_OBJECT types:
 
-- CHOOSE <ChoiceIndex> OR CHOOSE <ChoiceName>
-  - ChoiceIndex is 0-based.
-  - ChoiceName must match an entry in choice_list (when present).
+PLAY
+- {"type": "PLAY", "card_uuid": "<uuid>"}  
+  - Required: "card_uuid" matches a card in combat_state.hand[].uuid  
+  - Optional: "target_index": <int> (only if card requires target, 0-based)  
+  - NEVER use a hand index, always use uuid.
 
-- POTION <use|discard> <PotionSlot> [TargetIndex]
-  - PotionSlot is 0-based; TargetIndex is 0-based when required.
+END
+- {"type": "END"}
 
-- PROCEED / CONFIRM
-- RETURN / SKIP / CANCEL / LEAVE (equivalent cancel/back actions)
+WAIT
+- {"type": "WAIT"}  
+  - Optional: "frames": <int> (WAIT frames in CommunicationMod)
 
-- KEY <KeyName> [TimeoutFrames]
-  - Common keys include: CONFIRM, CANCEL, MAP, DECK, DRAW_PILE, DISCARD_PILE, EXHAUST_PILE, END_TURN, UP/DOWN/LEFT/RIGHT, CARD_1..CARD_10
+CHOOSE
+- {"type": "CHOOSE", "choice_index": <int>}  
+- {"type": "CHOOSE", "choice_name": "<str>"}  
+  - One of "choice_index" (0-based) or "choice_name" (must match valid entry); not both.
 
-- CLICK <left|right> <X> <Y> [TimeoutFrames]
-  - X,Y are normalized to 1920x1080 and scaled by the mod.
+POTION
+- {"type": "POTION", "mode": "use/discard", "slot": <int>}  
+  - Required: "mode": "use" or "discard"
+  - Required: "slot": potion slot (0-based)
+  - Optional: "target_index": <int> (if potion requires target, 0-based)
 
-- WAIT <TimeoutFrames>
-- STATE
+SKIP
+- {"type": "SKIP"}
+
+PROCEED
+- {"type": "PROCEED"}
+
+CONFIRM
+- {"type": "CONFIRM"}
+
+RETURN
+- {"type": "RETURN"}
+
+CANCEL
+- {"type": "CANCEL"}
+
+LEAVE
+- {"type": "LEAVE"}
+
+STATE
+- {"type": "STATE"}
+
+// NO extra keys are allowed in any action.
+//
+// For any unsupported, unavailable, or unsure scenario, output WAIT (preferably with reason starting "ERROR:").
+//
+// Reference: @docs/llm_action_protocol.md
 
 Command rules:
 - If you are unsure, choose WAIT.
 
 Important:
 - The dynamic context below can be very long; focus on what matters.
-- Prefer safe, valid commands over risky ones.
+- Prefer valid commands over risky ones.
 
 

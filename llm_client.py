@@ -94,10 +94,48 @@ def _extract_first_json_object(text: str) -> dict[str, Any] | None:
     except Exception:
         pass
 
-    # Heuristic: find the first {...} block and try to parse.
-    # Non-greedy so we can iterate and find a valid one.
-    for m in re.finditer(r"\{[\s\S]*?\}", cleaned):
-        candidate = m.group(0)
+    # Heuristic: scan for a brace-balanced JSON object substring.
+    #
+    # Why not regex?
+    # - Models often output: <analysis text> + { ...nested objects... }
+    # - A non-greedy regex will stop at the first inner '}', returning an incomplete object
+    #   (e.g., the first item inside action_list), causing confusing "missing fields" errors.
+    def _scan_balanced_object(start: int) -> str | None:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(cleaned)):
+            ch = cleaned[i]
+            if in_str:
+                if esc:
+                    esc = False
+                    continue
+                if ch == "\\":
+                    esc = True
+                    continue
+                if ch == '"':
+                    in_str = False
+                continue
+            # not in string
+            if ch == '"':
+                in_str = True
+                continue
+            if ch == "{":
+                depth += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return cleaned[start : i + 1]
+                continue
+        return None
+
+    # Find each '{' and attempt to parse the first balanced object.
+    for m in re.finditer(r"\{", cleaned):
+        start = m.start()
+        candidate = _scan_balanced_object(start)
+        if not candidate:
+            continue
         try:
             data = json.loads(candidate)
             if isinstance(data, dict):
@@ -115,14 +153,98 @@ def extract_first_json_object(text: str) -> dict[str, Any] | None:
     return _extract_first_json_object(text)
 
 
+def _extract_last_balanced_json_object_text(text: str) -> str | None:
+    """Return the last brace-balanced JSON object substring in text, if any.
+
+    This helps separate "reasoning/thinking" prose from the final JSON output when
+    providers put both into the same `content` field.
+    """
+    if not isinstance(text, str) or not text:
+        return None
+    s = _strip_code_fences(text)
+
+    # Scan from left to right but keep the last successfully-parsed balanced object.
+    # Heuristic:
+    # - Prefer the outermost v0.3 structured output object that contains "action_list".
+    #   (Otherwise we'd often end up returning the last inner action object.)
+    # - Fallback to the last valid dict object.
+    last_good_any: str | None = None
+    last_good_action_list: str | None = None
+
+    def _scan_balanced_object(start: int) -> str | None:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(s)):
+            ch = s[i]
+            if in_str:
+                if esc:
+                    esc = False
+                    continue
+                if ch == "\\":
+                    esc = True
+                    continue
+                if ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+                continue
+            if ch == "{":
+                depth += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return s[start : i + 1]
+                continue
+        return None
+
+    for m in re.finditer(r"\{", s):
+        start = m.start()
+        candidate = _scan_balanced_object(start)
+        if not candidate:
+            continue
+        try:
+            data = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            last_good_any = candidate
+            # v0.3 structured output shape
+            if (
+                "action_list" in data
+                and "reason" in data
+                and isinstance(data.get("action_list"), list)
+            ):
+                last_good_action_list = candidate
+
+    return last_good_action_list or last_good_any
+
+
 def _parse_action_reason(text: str) -> tuple[str, str]:
     """Parse a model response into (action, reason)."""
 
     cleaned = _strip_code_fences(text)
 
     # 1) JSON format: {"action": "...", "reason": "..."}
+    # If the model includes thinking + final JSON in the same text, prefer the final JSON.
+    last_obj_text = _extract_last_balanced_json_object_text(cleaned)
+    if isinstance(last_obj_text, str) and last_obj_text.strip():
+        cleaned = last_obj_text.strip()
+
     obj = _extract_first_json_object(cleaned)
     if obj is not None:
+        # v0.3 structured output: {"action_list": [...], "reason": "..."}
+        if (
+            "action_list" in obj
+            and isinstance(obj.get("action_list"), list)
+            and isinstance(obj.get("reason"), str)
+        ):
+            # We don't return an executable command here; callers that need to execute
+            # the list should parse the structured object themselves (see suggestion_generator.py).
+            return "WAIT", str(obj.get("reason") or "").strip()
+
         action = obj.get("action") or obj.get("command")
         reason = obj.get("reason") or obj.get("rationale") or obj.get("explanation")
         if isinstance(action, str) and action.strip():
@@ -144,6 +266,38 @@ def _parse_action_reason(text: str) -> tuple[str, str]:
     return "WAIT", cleaned.strip()
 
 
+def _log_parsed_model_output(parse_text: str) -> None:
+    """Log a high-signal summary of the parsed model output.
+
+    We support both:
+    - Legacy v0.2 single-action outputs: {"action": "...", "reason": "..."}
+    - v0.3 structured outputs: {"action_list": [...], "reason": "..."}
+    """
+    try:
+        obj = _extract_first_json_object(parse_text)
+    except Exception:
+        obj = None
+
+    if isinstance(obj, dict) and isinstance(obj.get("action_list"), list):
+        action_list = obj.get("action_list")  # type: ignore[assignment]
+        first_type = ""
+        try:
+            if action_list and isinstance(action_list[0], dict):
+                t = action_list[0].get("type")
+                first_type = str(t).strip().upper() if isinstance(t, str) else ""
+        except Exception:
+            first_type = ""
+        logger.info(
+            "LLM parsed structured output: action_list_len=%s first_action_type=%s",
+            len(action_list),
+            first_type or "<missing>",
+        )
+        return
+
+    action, reason = _parse_action_reason(parse_text)
+    logger.info("LLM parsed legacy suggestion: action=%s reason=%s", action, reason)
+
+
 class DeepSeekClient(LLMClient):
     """DeepSeek API client using OpenAI SDK (OpenAI-compatible chat completions)."""
 
@@ -160,6 +314,8 @@ class DeepSeekClient(LLMClient):
         *,
         stream_handler: Callable[[str, str], None] | None = None,
         raw_output_handler: Callable[[str], None] | None = None,
+        content_output_handler: Callable[[str], None] | None = None,
+        reasoning_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
@@ -324,8 +480,27 @@ class DeepSeekClient(LLMClient):
             except Exception:
                 pass
 
+        # Also allow callers to capture separated reasoning/content if available.
+        if content_output_handler is not None:
+            try:
+                content_output_handler(content_text or "")
+            except Exception:
+                pass
+        if reasoning_output_handler is not None:
+            try:
+                reasoning_output_handler(reasoning_text or "")
+            except Exception:
+                pass
+
+        # For parsing/result: prefer content (reasoning is supplementary).
         # For parsing/result: prefer content (reasoning is supplementary).
         parse_text = content_text or full_text
+
+        # Provider-agnostic "thinking vs final" separation:
+        # If content contains prose + a final JSON object, parse only the final JSON.
+        last_obj_text = _extract_last_balanced_json_object_text(parse_text)
+        if isinstance(last_obj_text, str) and last_obj_text.strip():
+            parse_text = last_obj_text.strip()
 
         if not parse_text:
             return "WAIT", "LLM response content is empty."
@@ -338,12 +513,9 @@ class DeepSeekClient(LLMClient):
         if content_text:
             logger.info("LLM content:\n%s", content_text)
 
+        # Log a summary that matches the active schema (legacy vs structured).
+        _log_parsed_model_output(parse_text)
         action, reason = _parse_action_reason(parse_text)
-        logger.info(
-            "LLM parsed suggestion: action=%s reason=%s",
-            action,
-            reason,
-        )
         return action, reason
 
 
@@ -362,6 +534,8 @@ class OpenAIClient(LLMClient):
         *,
         stream_handler: Callable[[str, str], None] | None = None,
         raw_output_handler: Callable[[str], None] | None = None,
+        content_output_handler: Callable[[str], None] | None = None,
+        reasoning_output_handler: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         if not isinstance(prompt, str):
             raise TypeError("prompt must be a string")
@@ -511,6 +685,17 @@ class OpenAIClient(LLMClient):
             except Exception:
                 pass
 
+        if content_output_handler is not None:
+            try:
+                content_output_handler(content_text or "")
+            except Exception:
+                pass
+        if reasoning_output_handler is not None:
+            try:
+                reasoning_output_handler(reasoning_text or "")
+            except Exception:
+                pass
+
         parse_text = content_text or full_text
         if not parse_text:
             return "WAIT", "LLM response content is empty."
@@ -522,8 +707,8 @@ class OpenAIClient(LLMClient):
         if content_text:
             logger.info("LLM content:\n%s", content_text)
 
+        _log_parsed_model_output(parse_text)
         action, reason = _parse_action_reason(parse_text)
-        logger.info("LLM parsed suggestion: action=%s reason=%s", action, reason)
         return action, reason
 
 

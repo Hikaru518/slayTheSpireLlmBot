@@ -42,17 +42,17 @@ class SuggestionResultV03:
     - When `errors` is non-empty, callers must not auto-execute commands.
     """
 
-    action_list: list[str]
+    action_list: list[dict[str, Any]]
     reason: str
     errors: list[str]
-    format: str = "instruction_list_v0_3"
+    format: str = "instruction_list_v0_3_obj"
 
 
 def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
     """Strict JSON parser for v0.3 InstructionList.
 
     Expected shape:
-      {"action_list": [<command_line_str>, ...], "reason": "<string>"}
+      {"action_list": [<action_object>, ...], "reason": "<string>"}
     """
     errors: list[str] = []
     cleaned = strip_code_fences(raw_text or "")
@@ -73,15 +73,15 @@ def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
     action_list_raw = obj.get("action_list")
     reason_raw = obj.get("reason")
 
-    action_list: list[str] = []
+    action_list: list[dict[str, Any]] = []
     if isinstance(action_list_raw, list):
         for i, x in enumerate(action_list_raw):
-            if not isinstance(x, str) or not x.strip():
-                errors.append(f"action_list[{i}] must be a non-empty string")
+            if not isinstance(x, dict):
+                errors.append(f"action_list[{i}] must be an object")
                 continue
-            action_list.append(x.strip())
+            action_list.append(dict(x))
     else:
-        errors.append("action_list must be a list of strings")
+        errors.append("action_list must be a list of objects")
 
     reason = ""
     if isinstance(reason_raw, str):
@@ -90,6 +90,174 @@ def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
         errors.append("reason must be a string")
 
     return SuggestionResultV03(action_list=action_list, reason=reason, errors=errors)
+
+
+def _action_obj_type(action: dict[str, Any]) -> str:
+    t = action.get("type")
+    return str(t).strip().upper() if isinstance(t, str) else ""
+
+
+def _action_obj_to_display(action: dict[str, Any]) -> str:
+    """Human-friendly one-line summary (used for UI display + turn history)."""
+    t = _action_obj_type(action)
+    if t == "PLAY":
+        cu = action.get("card_uuid")
+        if isinstance(cu, str) and cu.strip():
+            return f"PLAY_UUID {cu.strip()}"
+        return "PLAY_UUID <missing>"
+    if t == "END":
+        return "END"
+    if t == "WAIT":
+        frames = action.get("frames")
+        if isinstance(frames, int):
+            return f"WAIT {frames}"
+        return "WAIT"
+    if t == "CHOOSE":
+        if isinstance(action.get("choice_index"), int):
+            return f"CHOOSE {int(action['choice_index'])}"
+        cn = action.get("choice_name")
+        if isinstance(cn, str) and cn.strip():
+            return f"CHOOSE {cn.strip()}"
+        return "CHOOSE <missing>"
+    if t == "SKIP":
+        return "SKIP"
+    if t == "PROCEED":
+        return "PROCEED"
+    if t == "CONFIRM":
+        return "CONFIRM"
+    if t == "RETURN":
+        return "RETURN"
+    if t == "CANCEL":
+        return "CANCEL"
+    if t == "LEAVE":
+        return "LEAVE"
+    if t == "STATE":
+        return "STATE"
+    if t == "POTION":
+        mode = action.get("mode")
+        slot = action.get("slot")
+        if isinstance(mode, str) and isinstance(slot, int):
+            ti = action.get("target_index")
+            if isinstance(ti, int):
+                return f"POTION {mode.strip()} {slot} {ti}"
+            return f"POTION {mode.strip()} {slot}"
+        return "POTION <invalid>"
+    return f"{t or '<missing type>'}"
+
+
+def _combat_hand_index_by_uuid(state: dict[str, Any], card_uuid: str) -> int | None:
+    """Return 1-based hand index for the card_uuid in current COMBAT hand."""
+    gs = _safe_dict(state.get("game_state"))
+    cs = _safe_dict(gs.get("combat_state"))
+    hand = _safe_list(cs.get("hand"))
+    u = (card_uuid or "").strip()
+    if not u:
+        return None
+    for i, c in enumerate(hand):
+        if not isinstance(c, dict):
+            continue
+        cu = c.get("uuid")
+        if isinstance(cu, str) and cu.strip() == u:
+            return i + 1
+    return None
+
+
+def _validate_action_obj(
+    *,
+    action: dict[str, Any],
+    scene_type: str,
+    state: dict[str, Any],
+    allowed_verbs: set[str],
+) -> list[str]:
+    """Validate one action object; returns list of errors (empty if valid)."""
+    errors: list[str] = []
+    t = _action_obj_type(action)
+    if not t:
+        return ["Missing required field: type"]
+
+    # Global key guards (best-effort). We enforce per-type allowed keys to reduce drift.
+    def _only_keys(allowed: set[str]) -> None:
+        extra = [k for k in action.keys() if k not in allowed]
+        if extra:
+            errors.append(f"{t}: extra keys not allowed: {sorted(extra)}")
+
+    if t == "PLAY":
+        _only_keys({"type", "card_uuid", "target_index"})
+        cu = action.get("card_uuid")
+        if not isinstance(cu, str) or not cu.strip():
+            errors.append("PLAY: card_uuid must be a non-empty string")
+        else:
+            # In COMBAT we require the card to exist in the current hand snapshot.
+            if scene_type == "COMBAT":
+                idx = _combat_hand_index_by_uuid(state, cu)
+                if idx is None:
+                    errors.append(f"PLAY: card_uuid not found in current hand: {cu}")
+        ti = action.get("target_index")
+        if ti is not None and not isinstance(ti, int):
+            errors.append("PLAY: target_index must be an int if provided")
+
+        if allowed_verbs and "play" not in allowed_verbs:
+            errors.append("PLAY: verb 'play' not in available_commands")
+        return errors
+
+    if t == "END":
+        _only_keys({"type"})
+        if allowed_verbs and "end" not in allowed_verbs:
+            errors.append("END: verb 'end' not in available_commands")
+        return errors
+
+    if t == "WAIT":
+        _only_keys({"type", "frames"})
+        frames = action.get("frames")
+        if frames is not None and not isinstance(frames, int):
+            errors.append("WAIT: frames must be an int if provided")
+        if allowed_verbs and "wait" not in allowed_verbs:
+            errors.append("WAIT: verb 'wait' not in available_commands")
+        return errors
+
+    if t == "CHOOSE":
+        _only_keys({"type", "choice_index", "choice_name"})
+        has_i = "choice_index" in action and isinstance(action.get("choice_index"), int)
+        has_n = (
+            "choice_name" in action
+            and isinstance(action.get("choice_name"), str)
+            and str(action.get("choice_name")).strip()
+        )
+        if has_i and has_n:
+            errors.append(
+                "CHOOSE: provide either choice_index or choice_name, not both"
+            )
+        if not has_i and not has_n:
+            errors.append(
+                "CHOOSE: must provide choice_index (int) or choice_name (str)"
+            )
+        if allowed_verbs and "choose" not in allowed_verbs:
+            errors.append("CHOOSE: verb 'choose' not in available_commands")
+        return errors
+
+    if t in ("SKIP", "PROCEED", "CONFIRM", "RETURN", "CANCEL", "LEAVE", "STATE"):
+        _only_keys({"type"})
+        verb = t.lower()
+        if allowed_verbs and verb not in allowed_verbs:
+            errors.append(f"{t}: verb {verb!r} not in available_commands")
+        return errors
+
+    if t == "POTION":
+        _only_keys({"type", "mode", "slot", "target_index"})
+        mode = action.get("mode")
+        if not isinstance(mode, str) or mode.strip().lower() not in ("use", "discard"):
+            errors.append("POTION: mode must be 'use' or 'discard'")
+        slot = action.get("slot")
+        if not isinstance(slot, int):
+            errors.append("POTION: slot must be an int")
+        ti = action.get("target_index")
+        if ti is not None and not isinstance(ti, int):
+            errors.append("POTION: target_index must be an int if provided")
+        if allowed_verbs and "potion" not in allowed_verbs:
+            errors.append("POTION: verb 'potion' not in available_commands")
+        return errors
+
+    return [f"Unsupported action type: {t}"]
 
 
 def _safe_dict(v: Any) -> dict[str, Any]:
@@ -701,15 +869,21 @@ class SuggestionGenerator:
 
             llm_started = time.time()
             raw_holder: dict[str, str] = {"raw": ""}
+            content_holder: dict[str, str] = {"content": ""}
 
             def _on_raw_output(text: str) -> None:
                 if isinstance(text, str):
                     raw_holder["raw"] = text
 
+            def _on_content_output(text: str) -> None:
+                if isinstance(text, str):
+                    content_holder["content"] = text
+
             action, reason = llm_client.generate_suggestion(
                 prompt,
                 stream_handler=lambda kind, text: self._emit_stream(gen_id, kind, text),
                 raw_output_handler=_on_raw_output,
+                content_output_handler=_on_content_output,
             )
 
             duration_ms = int((time.time() - llm_started) * 1000)
@@ -734,7 +908,7 @@ class SuggestionGenerator:
                     scene=scene_type,
                     plan_id=plan_id,
                     payload={
-                        "format": "instruction_list_v0_3",
+                        "format": "instruction_list_v0_3_obj",
                         "action_list": [],
                         "reason": f"Suggestion generation failed: {e}",
                         "errors": [str(e)],
@@ -755,8 +929,18 @@ class SuggestionGenerator:
                     errors=["cancelled"],
                 )
 
-        # v0.3 strict JSON parse from raw output (do not rely on v0.2 (action, reason) parsing).
-        parsed = _parse_action_list_reason_strict_json(raw_holder.get("raw", ""))
+        # v0.3 strict JSON parse:
+        # Prefer content_text (final output) over full raw (reasoning+content).
+        raw_text = raw_holder.get("raw", "")
+        content_text = content_holder.get("content", "")
+
+        parsed = _parse_action_list_reason_strict_json(content_text or "")
+        # Fallback: if content parse fails, try raw (may contain the JSON).
+        if parsed.errors:
+            fallback = _parse_action_list_reason_strict_json(raw_text or "")
+            # Use fallback only if it reduces errors (or succeeds).
+            if (not fallback.errors) or (len(fallback.errors) < len(parsed.errors)):
+                parsed = fallback
 
         # If strict parse fails, keep a helpful reason (use v0.2 reason if present).
         if parsed.errors:
@@ -768,22 +952,25 @@ class SuggestionGenerator:
                     errors=parsed.errors,
                 )
 
-        # Validate commands against available_commands (case-insensitive).
+        # Validate action objects against available_commands (case-insensitive) and per-type schema.
         available = _safe_list(state.get("available_commands"))
         allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
         validation_errors: list[str] = []
-        normalized_actions: list[str] = []
-        for cmd in parsed.action_list:
-            verb = _command_name(cmd)
-            if not verb:
-                validation_errors.append(f"Invalid command (empty verb): {cmd!r}")
+        normalized_actions: list[dict[str, Any]] = []
+        for i, act in enumerate(parsed.action_list):
+            if not isinstance(act, dict):
+                validation_errors.append(f"action_list[{i}] must be an object")
                 continue
-            if allowed and verb not in allowed:
-                validation_errors.append(
-                    f"Invalid suggested command {cmd!r} (verb={verb!r}) not in available_commands={sorted(allowed)}."
-                )
+            errs = _validate_action_obj(
+                action=act, scene_type=scene_type, state=state, allowed_verbs=allowed
+            )
+            if errs:
+                validation_errors.extend([f"action_list[{i}]: {e}" for e in errs])
                 continue
-            normalized_actions.append(cmd.strip())
+            # Normalize type casing (upper) to simplify downstream handling.
+            out = dict(act)
+            out["type"] = _action_obj_type(out)
+            normalized_actions.append(out)
 
         if validation_errors:
             parsed = SuggestionResultV03(
@@ -803,7 +990,7 @@ class SuggestionGenerator:
                 scene=scene_type,
                 plan_id=plan_id,
                 payload={
-                    "format": "instruction_list_v0_3",
+                    "format": parsed.format,
                     "action_list": list(parsed.action_list),
                     "reason": parsed.reason,
                     "errors": list(parsed.errors),
@@ -816,9 +1003,10 @@ class SuggestionGenerator:
                 # Guard again in case generation id changed after validation.
                 if gen_id == self._generation_id:
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    # Enrich PLAY <index> with card name+uuid from this state's hand snapshot.
+                    # Store a human-friendly summary (uuid-based PLAY avoids index drift).
+                    first = parsed.action_list[0]
                     self._combat_turn_history.append_suggestion(
-                        parsed.action_list[0], parsed.reason, state
+                        _action_obj_to_display(first), parsed.reason, state
                     )
 
         logger.info(
