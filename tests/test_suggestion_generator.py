@@ -45,8 +45,14 @@ class FakePromptEngine:
 
 class FakeLLMClient:
     def __init__(
-        self, *, action: str, reason: str, gate: threading.Event | None = None
+        self,
+        *,
+        raw_text: str,
+        action: str = "WAIT",
+        reason: str = "",
+        gate: threading.Event | None = None,
     ) -> None:
+        self.raw_text = raw_text
         self.action = action
         self.reason = reason
         self.gate = gate
@@ -57,6 +63,9 @@ class FakeLLMClient:
         if self.gate is not None:
             # Block until released (lets us test cancellation/invalidation deterministically).
             self.gate.wait(timeout=2.0)
+        roh = _kwargs.get("raw_output_handler")
+        if callable(roh):
+            roh(self.raw_text)
         return self.action, self.reason
 
 
@@ -103,7 +112,7 @@ class TestSuggestionGenerator:
     def test_trigger_conditions_skip(self) -> None:
         """Test 1: Trigger conditions prevent task submission when not eligible."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="WAIT", reason="ok")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"ok"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -123,7 +132,9 @@ class TestSuggestionGenerator:
     def test_async_future_returns(self) -> None:
         """Test 2: request_suggestion returns a Future (async)."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="CHOOSE 0", reason="pick first")
+        llm = FakeLLMClient(
+            raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"pick first"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -131,16 +142,19 @@ class TestSuggestionGenerator:
         try:
             fut = gen.request_suggestion(_base_state())
             assert fut is not None
-            action, reason = fut.result(timeout=2.0)
-            assert action == "CHOOSE 0"
-            assert "pick" in reason
+            result = fut.result(timeout=2.0)
+            assert result.errors == []
+            assert result.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert "pick" in result.reason
         finally:
             gen.shutdown()
 
     def test_command_validation(self) -> None:
         """Test 3: Invalid verb not present in available_commands becomes WAIT."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="PLAY 1", reason="do something")
+        llm = FakeLLMClient(
+            raw_text='{"action_list":[{"type":"PLAY","card_uuid":"u1"}],"reason":"do something"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -148,9 +162,10 @@ class TestSuggestionGenerator:
         try:
             fut = gen.request_suggestion(_base_state())
             assert fut is not None
-            action, reason = fut.result(timeout=2.0)
-            assert action == "WAIT"
-            assert "not in available_commands" in reason
+            result = fut.result(timeout=2.0)
+            assert result.action_list == []
+            assert result.errors
+            assert "not in available_commands" in " ".join(result.errors) or "not in available_commands" in result.reason
         finally:
             gen.shutdown()
 
@@ -158,7 +173,10 @@ class TestSuggestionGenerator:
         """Test 4: A newer request invalidates an older in-flight task result."""
         gate = threading.Event()
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="CHOOSE 0", reason="ok", gate=gate)
+        llm = FakeLLMClient(
+            raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"ok"}',
+            gate=gate,
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -174,24 +192,26 @@ class TestSuggestionGenerator:
             # Release the LLM call so both tasks can finish.
             gate.set()
 
-            a1, r1 = fut1.result(timeout=2.0)
-            a2, r2 = fut2.result(timeout=2.0)
+            r1 = fut1.result(timeout=2.0)
+            r2 = fut2.result(timeout=2.0)
 
             # The older one should be cancelled/invalidated safely.
-            assert a1 in ("WAIT", "CHOOSE 0")
-            if a1 == "WAIT":
-                assert "Cancelled" in r1
+            if r1.errors and "cancelled" in " ".join(r1.errors).lower():
+                assert "Cancelled" in r1.reason
+            else:
+                assert r1.action_list == [{"type": "CHOOSE", "choice_index": 0}]
 
             # The newest one should be the real action.
-            assert a2 == "CHOOSE 0"
-            assert r2 == "ok"
+            assert r2.errors == []
+            assert r2.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert r2.reason == "ok"
         finally:
             gen.shutdown()
 
     def test_intent_valid_combat_normal(self) -> None:
         """Test T6: Intent validation passes with normal intents in COMBAT."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="PLAY 0", reason="normal")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"normal"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -226,7 +246,7 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_debug(self) -> None:
         """Test T6: Intent validation fails with 'debug' intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="WAIT", reason="debug detected")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"debug detected"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -260,7 +280,7 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_invalid_type(self) -> None:
         """Test T6: Intent validation fails with non-string intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="WAIT", reason="invalid type")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"invalid type"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -302,16 +322,20 @@ class TestSuggestionGenerator:
             # Return different action so we can observe routing effect.
             created.append(cfg.model)
             if cfg.model == "c_model":
-                return FakeLLMClient(action="END", reason="combat")
+                return FakeLLMClient(
+                    raw_text='{"action_list":[{"type":"END"}],"reason":"combat"}'
+                )
             if cfg.model == "m_model":
-                return FakeLLMClient(action="CHOOSE 0", reason="map")
-            return FakeLLMClient(action="WAIT", reason="default")
+                return FakeLLMClient(
+                    raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"map"}'
+                )
+            return FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"default"}')
 
         routing = _routing_cfg(global_model="g_model", combat_model="c_model", map_model="m_model")
 
         gen = SuggestionGenerator(
             prompt_engine=pe,
-            llm_client=FakeLLMClient(action="WAIT", reason="fallback"),
+            llm_client=FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"fallback"}'),
             routing_config=routing,
             llm_client_factory=factory,
             min_interval_seconds=0,
@@ -321,9 +345,10 @@ class TestSuggestionGenerator:
             # MAP scene should use m_model client.
             fut_map = gen.request_suggestion(_base_state(screen_type="MAP"))
             assert fut_map is not None
-            action_map, reason_map = fut_map.result(timeout=2.0)
-            assert action_map == "CHOOSE 0"
-            assert reason_map == "map"
+            r_map = fut_map.result(timeout=2.0)
+            assert r_map.errors == []
+            assert r_map.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert r_map.reason == "map"
 
             # COMBAT scene (screen_type NONE + room_phase COMBAT) should use c_model client.
             combat_state = {
@@ -338,9 +363,10 @@ class TestSuggestionGenerator:
             }
             fut_combat = gen.request_suggestion(combat_state)
             assert fut_combat is not None
-            action_c, reason_c = fut_combat.result(timeout=2.0)
-            assert action_c == "END"
-            assert reason_c == "combat"
+            r_c = fut_combat.result(timeout=2.0)
+            assert r_c.errors == []
+            assert r_c.action_list == [{"type": "END"}]
+            assert r_c.reason == "combat"
 
             # Sanity: factory was invoked for both effective models.
             assert "m_model" in created
@@ -351,7 +377,7 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_empty(self) -> None:
         """Test T6: Intent validation fails with empty intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="WAIT", reason="empty intent")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"empty intent"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -385,7 +411,7 @@ class TestSuggestionGenerator:
     def test_intent_valid_non_combat(self) -> None:
         """Test T6: Intent validation always passes for non-COMBAT scenes."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="CHOOSE 0", reason="ok")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"ok"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -412,7 +438,7 @@ class TestSuggestionGenerator:
     def test_intent_flag_prevents_infinite_retry(self) -> None:
         """Test T6: Intent validation failed flag prevents infinite retry loop."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(action="WAIT", reason="blocked")
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"blocked"}')
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )

@@ -46,7 +46,7 @@ Some CommunicationMod payloads/logs differ; this keeps behavior robust.
 
 
 def _parse_play_card_meta(action: Any, state: dict[str, Any]) -> dict[str, Any] | None:
-    """Best-effort parse PLAY <CardIndex> from action and resolve to {index,name,uuid}.
+    """Best-effort parse PLAY <CardIndex> or PLAY_UUID <uuid> and resolve to {index,name,uuid}.
 
     Notes:
     - CardIndex is 1-based in this project's command spec; special case: 0 means the 10th card.
@@ -57,36 +57,50 @@ def _parse_play_card_meta(action: Any, state: dict[str, Any]) -> dict[str, Any] 
     parts = action.strip().split()
     if len(parts) < 2:
         return None
-    if parts[0].strip().lower() != "play":
-        return None
-
-    try:
-        raw_idx = int(parts[1])
-    except Exception:
-        return None
-
-    # Spec: 0 means 10th card.
-    idx = 10 if raw_idx == 0 else raw_idx
-    if idx <= 0:
-        return None
+    verb = parts[0].strip().lower()
 
     gs = _safe_dict(state.get("game_state"))
     cs = _safe_dict(gs.get("combat_state"))
     hand = _safe_list(cs.get("hand"))
-    if len(hand) < idx:
-        return None
-    card = hand[idx - 1]
-    if not isinstance(card, dict):
+
+    if verb == "play":
+        try:
+            raw_idx = int(parts[1])
+        except Exception:
+            return None
+        # Spec: 0 means 10th card.
+        idx = 10 if raw_idx == 0 else raw_idx
+        if idx <= 0:
+            return None
+        if len(hand) < idx:
+            return None
+        card = hand[idx - 1]
+        if not isinstance(card, dict):
+            return None
+        name = card.get("name")
+        uuid = card.get("uuid")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        if not isinstance(uuid, str) or not uuid.strip():
+            return None
+        return {"index": idx, "name": name.strip(), "uuid": uuid.strip()}
+
+    if verb == "play_uuid":
+        cu = parts[1].strip()
+        if not cu:
+            return None
+        for i, c in enumerate(hand):
+            if not isinstance(c, dict):
+                continue
+            uuid = c.get("uuid")
+            if isinstance(uuid, str) and uuid.strip() == cu:
+                name = c.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    return None
+                return {"index": i + 1, "name": name.strip(), "uuid": cu}
         return None
 
-    name = card.get("name")
-    uuid = card.get("uuid")
-    if not isinstance(name, str) or not name.strip():
-        return None
-    if not isinstance(uuid, str) or not uuid.strip():
-        return None
-
-    return {"index": idx, "name": name.strip(), "uuid": uuid.strip()}
+    return None
 
 
 @dataclass

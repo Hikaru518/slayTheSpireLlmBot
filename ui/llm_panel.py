@@ -70,13 +70,14 @@ class LLMPanel(ttk.Frame):
         # Layout:
         # row 0: status (right)
         # row 1: action label
-        # row 2: stream viewer (thinking)
-        # row 3: reason text (scrollable)
-        # row 4: buttons
+        # row 2: action list (scrollable)
+        # row 3: stream viewer (thinking)
+        # row 4: reason text (scrollable)
+        # row 5: buttons
         self.columnconfigure(0, weight=1)
         # Prefer a larger Thinking area vs Reason (2:1).
-        self.rowconfigure(2, weight=2)
-        self.rowconfigure(3, weight=1)
+        self.rowconfigure(3, weight=2)
+        self.rowconfigure(4, weight=1)
 
         # Auto-run toggle
         self._auto_run_enabled: bool = False
@@ -100,9 +101,31 @@ class LLMPanel(ttk.Frame):
         )
         self._action_label.grid(row=1, column=0, sticky="w", pady=(4, 4))
 
+        # Action list viewer (final structured actions), displayed below the one-line action.
+        action_list_frame = ttk.LabelFrame(
+            self, text="Suggestion Action List", padding=(6, 4)
+        )
+        action_list_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 6))
+        action_list_frame.columnconfigure(0, weight=1)
+        action_list_frame.rowconfigure(0, weight=1)
+
+        self._action_list_text = tk.Text(
+            action_list_frame,
+            wrap="none",
+            height=5,
+            undo=False,
+        )
+        self._action_list_text.grid(row=0, column=0, sticky="nsew")
+        action_list_scroll_y = ttk.Scrollbar(
+            action_list_frame, orient="vertical", command=self._action_list_text.yview
+        )
+        action_list_scroll_y.grid(row=0, column=1, sticky="ns")
+        self._action_list_text.configure(yscrollcommand=action_list_scroll_y.set)
+        self._action_list_text.configure(state="disabled")
+
         # Stream viewer (Thinking), displayed above the final parsed reason box.
         stream_frame = ttk.Frame(self)
-        stream_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 6))
+        stream_frame.grid(row=3, column=0, sticky="nsew", pady=(0, 6))
         stream_frame.columnconfigure(0, weight=1)
         stream_frame.rowconfigure(0, weight=1)
 
@@ -135,7 +158,7 @@ class LLMPanel(ttk.Frame):
         self._thinking_text.configure(state="disabled")
 
         reason_frame = ttk.Frame(self)
-        reason_frame.grid(row=3, column=0, sticky="nsew")
+        reason_frame.grid(row=4, column=0, sticky="nsew")
         reason_frame.columnconfigure(0, weight=1)
         reason_frame.rowconfigure(0, weight=1)
 
@@ -157,7 +180,7 @@ class LLMPanel(ttk.Frame):
         self._reason_text.configure(state="disabled")
 
         btn_row = ttk.Frame(self)
-        btn_row.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        btn_row.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         btn_row.columnconfigure(0, weight=1)
 
         self._auto_run_btn = ttk.Checkbutton(
@@ -182,6 +205,19 @@ class LLMPanel(ttk.Frame):
         self._cfg_btn.grid(row=0, column=3, sticky="e")
 
         self.apply_state(LLMPanelState())
+
+    def update_action_list(self, lines: list[str]) -> None:
+        """Update the action list viewer (call on Tk main thread)."""
+        if not isinstance(lines, list):
+            lines = []
+        text = "\n".join([str(x) for x in lines if str(x).strip()]).strip()
+        self._action_list_text.configure(state="normal")
+        self._action_list_text.delete("1.0", "end")
+        if text:
+            self._action_list_text.insert("1.0", text)
+        else:
+            self._action_list_text.insert("1.0", "(empty)")
+        self._action_list_text.configure(state="disabled")
 
     def set_auto_run_enabled(self, enabled: bool) -> None:
         """Set auto-run toggle state (call on Tk main thread)."""
@@ -289,17 +325,29 @@ class LLMPanel(ttk.Frame):
         self._refresh_btn.configure(state=("normal" if can_refresh else "disabled"))
         self._cfg_btn.configure(state=("normal" if state.can_configure else "disabled"))
 
-    def update_suggestion(self, action: str, reason: str) -> None:
+    def update_suggestion(
+        self,
+        action: str,
+        reason: str,
+        *,
+        can_use: bool | None = None,
+        action_list_lines: list[str] | None = None,
+    ) -> None:
         """Update suggestion content (call on Tk main thread)."""
         action = (action or "").strip()
         reason = (reason or "").strip()
+        if action_list_lines is not None:
+            try:
+                self.update_action_list(action_list_lines)
+            except Exception:
+                pass
         self.apply_state(
             LLMPanelState(
                 action=action,
                 reason=reason,
                 status_text="LLM: ready",
                 status_kind="ok",
-                can_use=bool(action),
+                can_use=bool(action) if can_use is None else bool(can_use),
                 can_refresh=True,
                 can_configure=True,
             )
