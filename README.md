@@ -198,8 +198,8 @@ Hotkey notes:
 - Logs go to **stderr + file** (and also into the GUI Logs tab).
 
 Log outputs:
-- Runtime logs directory: `llm_slay_the_spire_log/`
-- Command history file: `command_logs/commands.log`
+- Runtime logs directory: `<repo>/llm_slay_the_spire_log/`
+- Command history file: `<repo>/command_logs/commands.log`
 
 ## Runtime config (local)
 

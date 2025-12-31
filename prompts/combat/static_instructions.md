@@ -74,4 +74,6 @@ NOTE:
 
 {{var:gameplay_knowledge_block}}
 
+{{var:combat_protocol_block}}
+
 

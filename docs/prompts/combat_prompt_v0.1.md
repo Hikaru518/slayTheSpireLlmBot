@@ -1,3 +1,8 @@
+> 注意：本文档 **已过时**，仅作历史参考（对应早期 Draft v0.1）。  
+> 当前实现（v0.3，`action_list` 协议、`PLAY` 用 `card_uuid`、动态上下文使用 raw `state_json` 等）请阅读：`docs/prompts/combat_prompt_v0.3.md`。
+
+---
+
 ## Combat Prompt (Draft v0)
 
 > Status: **Draft v0**（部分内容已在代码中落地；其余仍包含 **Proposed/TBD** 项待进一步迭代）

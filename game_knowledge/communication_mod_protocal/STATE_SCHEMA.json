@@ -1,0 +1,580 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "communicationmod.state.schema.json",
+  "title": "CommunicationMod State Message Schema",
+  "description": "Validates newline-delimited JSON messages emitted by CommunicationMod. Top-level is either a SuccessResponse (normal state update) or an ErrorResponse (invalid command).",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/definitions/SuccessResponse" },
+    { "$ref": "#/definitions/ErrorResponse" }
+  ],
+  "definitions": {
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error", "ready_for_command"],
+      "properties": {
+        "error": { "type": "string" },
+        "ready_for_command": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "not": {
+            "anyOf": [
+              { "required": ["available_commands"] },
+              { "required": ["in_game"] },
+              { "required": ["game_state"] }
+            ]
+          }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "SuccessResponse": {
+      "type": "object",
+      "required": ["available_commands", "ready_for_command", "in_game"],
+      "properties": {
+        "available_commands": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ready_for_command": { "type": "boolean" },
+        "in_game": { "type": "boolean" },
+        "game_state": { "$ref": "#/definitions/GameState" }
+      },
+      "allOf": [
+        {
+          "not": { "required": ["error"] }
+        },
+        {
+          "if": { "properties": { "in_game": { "const": true } }, "required": ["in_game"] },
+          "then": { "required": ["game_state"] }
+        },
+        {
+          "if": { "properties": { "in_game": { "const": false } }, "required": ["in_game"] },
+          "then": { "not": { "required": ["game_state"] } }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "GameState": {
+      "type": "object",
+      "required": [
+        "screen_name",
+        "is_screen_up",
+        "screen_type",
+        "screen_state",
+        "room_phase",
+        "action_phase",
+        "room_type",
+        "current_hp",
+        "max_hp",
+        "floor",
+        "act",
+        "act_boss",
+        "gold",
+        "seed",
+        "class",
+        "ascension_level",
+        "relics",
+        "deck",
+        "potions",
+        "map",
+        "keys"
+      ],
+      "properties": {
+        "screen_name": { "type": "string" },
+        "is_screen_up": { "type": "boolean" },
+        "screen_type": {
+          "type": "string",
+          "enum": [
+            "EVENT",
+            "CHEST",
+            "SHOP_ROOM",
+            "REST",
+            "CARD_REWARD",
+            "COMBAT_REWARD",
+            "MAP",
+            "BOSS_REWARD",
+            "SHOP_SCREEN",
+            "GRID",
+            "HAND_SELECT",
+            "GAME_OVER",
+            "COMPLETE",
+            "NONE"
+          ]
+        },
+        "screen_state": { "type": "object" },
+        "room_phase": { "type": "string" },
+        "action_phase": { "type": "string" },
+        "current_action": { "type": "string" },
+        "room_type": { "type": "string" },
+        "current_hp": { "type": "integer" },
+        "max_hp": { "type": "integer" },
+        "floor": { "type": "integer" },
+        "act": { "type": "integer" },
+        "act_boss": { "type": "string" },
+        "gold": { "type": "integer" },
+        "seed": { "type": "integer" },
+        "class": { "type": "string" },
+        "ascension_level": { "type": "integer" },
+        "relics": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Relic" }
+        },
+        "deck": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Card" }
+        },
+        "potions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Potion" }
+        },
+        "map": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/MapNodeWithEdges" }
+        },
+        "keys": { "$ref": "#/definitions/Keys" },
+        "choice_list": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "combat_state": { "$ref": "#/definitions/CombatState" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "screen_type": { "const": "EVENT" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/EventScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "CHEST" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/ChestScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "REST" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/RestScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "CARD_REWARD" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/CardRewardScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "COMBAT_REWARD" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/CombatRewardScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "MAP" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/MapScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "BOSS_REWARD" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/BossRewardScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "SHOP_SCREEN" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/ShopScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "GRID" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/GridScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "HAND_SELECT" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/HandSelectScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "const": "GAME_OVER" } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/GameOverScreenState" } } }
+        },
+        {
+          "if": { "properties": { "screen_type": { "enum": ["SHOP_ROOM", "COMPLETE", "NONE"] } }, "required": ["screen_type"] },
+          "then": { "properties": { "screen_state": { "$ref": "#/definitions/EmptyObject" } } }
+        }
+      ],
+      "additionalProperties": true
+    },
+    "EmptyObject": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "Keys": {
+      "type": "object",
+      "required": ["ruby", "emerald", "sapphire"],
+      "properties": {
+        "ruby": { "type": "boolean" },
+        "emerald": { "type": "boolean" },
+        "sapphire": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "Coord": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "MapNode": {
+      "type": "object",
+      "required": ["x", "y", "symbol"],
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "symbol": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "MapNodeWithEdges": {
+      "type": "object",
+      "required": ["x", "y", "symbol", "parents", "children"],
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "symbol": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Coord" }
+        },
+        "parents": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Coord" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "Card": {
+      "type": "object",
+      "required": ["name", "uuid", "cost", "upgrades", "id", "type", "rarity", "has_target", "exhausts", "ethereal"],
+      "properties": {
+        "name": { "type": "string" },
+        "uuid": { "type": "string" },
+        "misc": { "type": "integer" },
+        "is_playable": { "type": "boolean" },
+        "cost": { "type": "integer" },
+        "upgrades": { "type": "integer" },
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "rarity": { "type": "string" },
+        "has_target": { "type": "boolean" },
+        "exhausts": { "type": "boolean" },
+        "ethereal": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "Relic": {
+      "type": "object",
+      "required": ["id", "name", "counter"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "counter": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "Potion": {
+      "type": "object",
+      "required": ["id", "name", "can_use", "can_discard", "requires_target"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "can_use": { "type": "boolean" },
+        "can_discard": { "type": "boolean" },
+        "requires_target": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "Orb": {
+      "type": "object",
+      "required": ["id", "name", "evoke_amount", "passive_amount"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "evoke_amount": { "type": "integer" },
+        "passive_amount": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "Power": {
+      "type": "object",
+      "required": ["id", "name", "amount"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "amount": { "type": "integer" },
+        "damage": { "type": "integer" },
+        "card": { "$ref": "#/definitions/Card" },
+        "misc": { "type": "integer" },
+        "just_applied": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "CombatPlayer": {
+      "type": "object",
+      "required": ["max_hp", "current_hp", "block", "powers", "energy", "orbs"],
+      "properties": {
+        "max_hp": { "type": "integer" },
+        "current_hp": { "type": "integer" },
+        "block": { "type": "integer" },
+        "energy": { "type": "integer" },
+        "powers": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Power" }
+        },
+        "orbs": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Orb" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "Monster": {
+      "type": "object",
+      "required": ["id", "name", "current_hp", "max_hp", "block", "intent", "half_dead", "is_gone", "powers"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "current_hp": { "type": "integer" },
+        "max_hp": { "type": "integer" },
+        "block": { "type": "integer" },
+        "intent": { "type": "string" },
+        "move_id": { "type": "integer" },
+        "move_base_damage": { "type": "integer" },
+        "move_adjusted_damage": { "type": "integer" },
+        "move_hits": { "type": "integer" },
+        "last_move_id": { "type": "integer" },
+        "second_last_move_id": { "type": "integer" },
+        "half_dead": { "type": "boolean" },
+        "is_gone": { "type": "boolean" },
+        "powers": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Power" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "CombatState": {
+      "type": "object",
+      "required": [
+        "monsters",
+        "draw_pile",
+        "discard_pile",
+        "exhaust_pile",
+        "hand",
+        "limbo",
+        "player",
+        "turn",
+        "cards_discarded_this_turn",
+        "times_damaged"
+      ],
+      "properties": {
+        "hand": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "draw_pile": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "discard_pile": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "exhaust_pile": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "limbo": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "card_in_play": { "$ref": "#/definitions/Card" },
+        "player": { "$ref": "#/definitions/CombatPlayer" },
+        "monsters": { "type": "array", "items": { "$ref": "#/definitions/Monster" } },
+        "turn": { "type": "integer" },
+        "cards_discarded_this_turn": { "type": "integer" },
+        "times_damaged": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "EventOption": {
+      "type": "object",
+      "required": ["text", "disabled", "label"],
+      "properties": {
+        "text": { "type": "string" },
+        "disabled": { "type": "boolean" },
+        "label": { "type": "string" },
+        "choice_index": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "EventScreenState": {
+      "type": "object",
+      "required": ["event_id", "event_name", "body_text", "options"],
+      "properties": {
+        "event_id": { "type": "string" },
+        "event_name": { "type": "string" },
+        "body_text": { "type": "string" },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/EventOption" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "ChestScreenState": {
+      "type": "object",
+      "required": ["chest_type", "chest_open"],
+      "properties": {
+        "chest_type": { "type": "string" },
+        "chest_open": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "RestScreenState": {
+      "type": "object",
+      "required": ["has_rested", "rest_options"],
+      "properties": {
+        "has_rested": { "type": "boolean" },
+        "rest_options": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "CardRewardScreenState": {
+      "type": "object",
+      "required": ["bowl_available", "skip_available", "cards"],
+      "properties": {
+        "bowl_available": { "type": "boolean" },
+        "skip_available": { "type": "boolean" },
+        "cards": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Card" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "CombatRewardItem": {
+      "type": "object",
+      "required": ["reward_type"],
+      "properties": {
+        "reward_type": { "type": "string" },
+        "gold": { "type": "integer" },
+        "relic": { "$ref": "#/definitions/Relic" },
+        "potion": { "$ref": "#/definitions/Potion" },
+        "link": { "$ref": "#/definitions/Relic" }
+      },
+      "additionalProperties": true
+    },
+    "CombatRewardScreenState": {
+      "type": "object",
+      "required": ["rewards"],
+      "properties": {
+        "rewards": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/CombatRewardItem" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "MapScreenState": {
+      "type": "object",
+      "required": ["next_nodes", "first_node_chosen", "boss_available"],
+      "properties": {
+        "current_node": { "$ref": "#/definitions/MapNode" },
+        "next_nodes": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/MapNode" }
+        },
+        "first_node_chosen": { "type": "boolean" },
+        "boss_available": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "BossRewardScreenState": {
+      "type": "object",
+      "required": ["relics"],
+      "properties": {
+        "relics": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/Relic" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "ShopCard": {
+      "allOf": [
+        { "$ref": "#/definitions/Card" },
+        {
+          "type": "object",
+          "required": ["price"],
+          "properties": { "price": { "type": "integer" } }
+        }
+      ]
+    },
+    "ShopRelic": {
+      "allOf": [
+        { "$ref": "#/definitions/Relic" },
+        {
+          "type": "object",
+          "required": ["price"],
+          "properties": { "price": { "type": "integer" } }
+        }
+      ]
+    },
+    "ShopPotion": {
+      "allOf": [
+        { "$ref": "#/definitions/Potion" },
+        {
+          "type": "object",
+          "required": ["price"],
+          "properties": { "price": { "type": "integer" } }
+        }
+      ]
+    },
+    "ShopScreenState": {
+      "type": "object",
+      "required": ["cards", "relics", "potions", "purge_available", "purge_cost"],
+      "properties": {
+        "cards": { "type": "array", "items": { "$ref": "#/definitions/ShopCard" } },
+        "relics": { "type": "array", "items": { "$ref": "#/definitions/ShopRelic" } },
+        "potions": { "type": "array", "items": { "$ref": "#/definitions/ShopPotion" } },
+        "purge_available": { "type": "boolean" },
+        "purge_cost": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "GridScreenState": {
+      "type": "object",
+      "required": [
+        "cards",
+        "selected_cards",
+        "num_cards",
+        "any_number",
+        "for_upgrade",
+        "for_transform",
+        "for_purge",
+        "confirm_up"
+      ],
+      "properties": {
+        "cards": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "selected_cards": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "num_cards": { "type": "integer" },
+        "any_number": { "type": "boolean" },
+        "for_upgrade": { "type": "boolean" },
+        "for_transform": { "type": "boolean" },
+        "for_purge": { "type": "boolean" },
+        "confirm_up": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "HandSelectScreenState": {
+      "type": "object",
+      "required": ["hand", "selected", "max_cards", "can_pick_zero"],
+      "properties": {
+        "hand": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "selected": { "type": "array", "items": { "$ref": "#/definitions/Card" } },
+        "max_cards": { "type": "integer" },
+        "can_pick_zero": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "GameOverScreenState": {
+      "type": "object",
+      "required": ["score", "victory"],
+      "properties": {
+        "score": { "type": "integer" },
+        "victory": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
+

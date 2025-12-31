@@ -60,7 +60,48 @@ class TestPromptEngine:
         )
         assert "history_command" in prompt
         # JSON list (compact)
-        assert '[{"action":"PLAY 1","reason":"try strike"},{"action":"END","reason":"no good plays"}]' in prompt
+        assert (
+            '[{"action":"PLAY 1","reason":"try strike"},{"action":"END","reason":"no good plays"}]'
+            in prompt
+        )
+
+    def test_raw_state_mode_includes_full_state_json(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raw-state mode should embed the full state JSON (pretty) in dynamic context."""
+        monkeypatch.setenv("STS_PROMPT_CONTEXT_MODE", "raw_state")
+        engine = PromptEngine()
+        state = {
+            "ready_for_command": True,
+            "in_game": True,
+            "available_commands": ["wait"],
+            "game_state": {"screen_type": "MAP", "current_hp": 10, "max_hp": 20},
+        }
+        prompt = engine.render(
+            scene_type="MAP",
+            state=state,
+            knowledge={"relevant_knowledge": "cards:\n- Strike: Deal 6 damage."},
+        )
+        assert "state_json (raw, pretty):" in prompt
+        assert '"screen_type": "MAP"' in prompt
+        # Non-COMBAT scenes still include knowledge block.
+        assert "relevant_knowledge:" in prompt
+        assert "Deal 6 damage" in prompt
+
+    def test_combat_omits_structured_combat_context(self) -> None:
+        """COMBAT prompt should not include any structured summary block."""
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="COMBAT",
+            state={
+                "game_state": {"screen_type": "COMBAT", "combat_state": {"turn": 1}}
+            },
+            knowledge={},
+            runtime={"history_commands": []},
+        )
+        assert "history_command" in prompt
+        assert "state_json (raw, pretty):" in prompt
+        assert ("combat" + "_context") not in prompt
 
     def test_prompt_max_tokens_guardrail(self) -> None:
         engine = PromptEngine(prompt_max_tokens=10)
@@ -103,8 +144,9 @@ class TestPromptEngine:
         """Test 3: Missing / partial state doesn't crash, renders N/A defaults."""
         engine = PromptEngine()
         prompt = engine.render(scene_type="MAP", state={"game_state": {}}, knowledge={})
-        assert "available_commands: N/A" in prompt
-        assert "hp: N/A/N/A" in prompt
+        # Raw-state dynamic context should still render safely even with partial state.
+        assert "state_json (raw, pretty):" in prompt
+        assert '"game_state": {}' in prompt
 
     def test_knowledge_rendering_string(self) -> None:
         """Test 4: `knowledge['relevant_knowledge']` string is used as-is (non-COMBAT scenes)."""

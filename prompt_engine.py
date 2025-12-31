@@ -126,6 +126,12 @@ def _enforce_prompt_token_limit(prompt: str, *, max_tokens: int) -> None:
 
 
 _GAMEPLAY_KNOWLEDGE_CACHE: str | None = None
+_COMBAT_PROTOCOL_CACHE: str | None = None
+
+
+def _project_root() -> Path:
+    # Anchor to this source file's directory; do NOT rely on process cwd.
+    return Path(__file__).resolve().parent
 
 
 def _load_gameplay_knowledge_block() -> str:
@@ -138,7 +144,7 @@ def _load_gameplay_knowledge_block() -> str:
     if isinstance(_GAMEPLAY_KNOWLEDGE_CACHE, str):
         return _GAMEPLAY_KNOWLEDGE_CACHE
 
-    gameplay_dir = Path("game_knowledge") / "gameplay"
+    gameplay_dir = _project_root() / "game_knowledge" / "gameplay"
     if not gameplay_dir.exists():
         _GAMEPLAY_KNOWLEDGE_CACHE = "\n".join(
             [
@@ -181,6 +187,47 @@ def _load_gameplay_knowledge_block() -> str:
 
     _GAMEPLAY_KNOWLEDGE_CACHE = "\n".join(lines).strip()
     return _GAMEPLAY_KNOWLEDGE_CACHE
+
+
+def _load_combat_protocol_block() -> str:
+    """Load and cache CommunicationMod COMBAT protocol/spec reference text.
+
+    This is intended to be embedded in the COMBAT scene *static instructions* as quoted reference.
+    """
+    global _COMBAT_PROTOCOL_CACHE
+    if isinstance(_COMBAT_PROTOCOL_CACHE, str):
+        return _COMBAT_PROTOCOL_CACHE
+
+    rel = "game_knowledge/communication_mod_protocal/COMBAT_STATE_SPEC.md"
+    p = (
+        _project_root()
+        / "game_knowledge"
+        / "communication_mod_protocal"
+        / "COMBAT_STATE_SPEC.md"
+    )
+    if not p.exists():
+        _COMBAT_PROTOCOL_CACHE = "\n".join(
+            [
+                "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+                f"NOTE: protocol file not found: {rel}",
+            ]
+        ).strip()
+        return _COMBAT_PROTOCOL_CACHE
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    _COMBAT_PROTOCOL_CACHE = "\n".join(
+        [
+            "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    return _COMBAT_PROTOCOL_CACHE
 
 
 def _safe_str(v: Any, default: str = "N/A") -> str:
@@ -361,10 +408,12 @@ class PromptEngine:
 
         # KV-cache friendly: load once at startup.
         self._gameplay_knowledge_block = _load_gameplay_knowledge_block()
+        self._combat_protocol_block = _load_combat_protocol_block()
 
         # Prompt templates (runtime, file-based). Fallback to hardcoded strings if missing.
         # NOTE: runtime templates live under repository root `prompts/` (docs/ is reserved for design docs).
-        self._template_loader = PromptTemplateLoader(Path("prompts"))
+        # IMPORTANT: anchor to project root; do NOT rely on process cwd.
+        self._template_loader = PromptTemplateLoader(_project_root() / "prompts")
         self._shared_static_template: str | None = None
         self._combat_static_template: str | None = None
         self._combat_history_template: str | None = None
@@ -480,14 +529,17 @@ class PromptEngine:
         )
 
     def _get_combat_static_instructions(self) -> str:
-        """Get COMBAT-only static instructions (aligned with docs/prompts/combat_prompt.md)."""
+        """Get COMBAT-only static instructions (see docs/prompts/combat_prompt_v0.3.md)."""
         if (
             isinstance(self._combat_static_template, str)
             and self._combat_static_template.strip()
         ):
             return self._template_loader.render_text(
                 self._combat_static_template,
-                vars={"gameplay_knowledge_block": self._gameplay_knowledge_block},
+                vars={
+                    "gameplay_knowledge_block": self._gameplay_knowledge_block,
+                    "combat_protocol_block": self._combat_protocol_block,
+                },
             ).strip()
         return "\n".join(
             [
@@ -603,26 +655,22 @@ class PromptEngine:
         state = _safe_dict(state)
         game_state = _safe_dict(state.get("game_state"))
 
-        # Common state info
-        common_info = self._render_common_state_info(state)
-
-        # State header
-        available_commands = _safe_list(state.get("available_commands"))
-        state_header = "\n".join(
-            [
-                f"screen_type: {_safe_str(game_state.get('screen_type'))}",
-                f"ready_for_command: {_safe_str(state.get('ready_for_command'))}",
-                f"in_game: {_safe_str(state.get('in_game'))}",
-                f"available_commands: {', '.join(str(x) for x in available_commands) if available_commands else 'N/A'}",
-            ]
-        )
-
-        # Extra state lines (scene-specific)
         extra = extra_state_lines or []
+
+        # Full raw state JSON (pretty).
+        try:
+            pretty = json.dumps(
+                state, indent=2, sort_keys=True, ensure_ascii=False
+            ).strip()
+        except Exception:
+            pretty = _as_json(state).strip()
+
         if extra:
-            state_block = "\n".join([state_header, "", common_info, ""] + extra)
+            state_block = "\n".join(
+                [*extra, "", "state_json (raw, pretty):", pretty]
+            ).strip()
         else:
-            state_block = "\n".join([state_header, "", common_info])
+            state_block = "\n".join(["state_json (raw, pretty):", pretty]).strip()
 
         # Knowledge block
         knowledge_block = (
@@ -657,186 +705,7 @@ class PromptEngine:
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for COMBAT scene."""
-        game_state = _safe_dict(state.get("game_state"))
-        combat_state = _safe_dict(game_state.get("combat_state"))
-
-        # Knowledge inputs (preferred: structured maps; fallback: parse from relevant_knowledge string).
-        knowledge = _safe_dict(knowledge)
-        card_desc_map: dict[str, str] = {}
-        if isinstance(knowledge.get("card_descriptions"), dict):
-            card_desc_map = {
-                str(k): str(v)
-                for k, v in knowledge.get("card_descriptions", {}).items()
-                if isinstance(k, str) and isinstance(v, str)
-            }
-        if not card_desc_map:
-            rk = knowledge.get("relevant_knowledge")
-            if isinstance(rk, str):
-                card_desc_map = _parse_kv_section(rk, "cards")
-
-        power_def_map: dict[str, str] = {}
-        if isinstance(knowledge.get("power_definitions"), dict):
-            power_def_map = {
-                str(k): str(v)
-                for k, v in knowledge.get("power_definitions", {}).items()
-                if isinstance(k, str) and isinstance(v, str)
-            }
-
         scene_instructions = "Scene: COMBAT"
-
-        # Build structured dynamic context for COMBAT (no raw combat_state).
-        player_cs = _safe_dict(combat_state.get("player"))
-        monsters_cs = _safe_list(combat_state.get("monsters"))
-        hand_cs = _safe_list(combat_state.get("hand"))
-        draw_pile_cs = _safe_list(combat_state.get("draw_pile"))
-        discard_pile_cs = _safe_list(combat_state.get("discard_pile"))
-        exhaust_pile_cs = _safe_list(combat_state.get("exhaust_pile"))
-
-        def render_power_list(powers: Any) -> list[dict[str, Any]]:
-            out: list[dict[str, Any]] = []
-            for p in _safe_list(powers):
-                if not isinstance(p, dict):
-                    continue
-                name = _safe_str(p.get("name"))
-                if name == "N/A":
-                    continue
-                amount = p.get("amount")
-                # Match power_definitions case-insensitively.
-                tmpl = None
-                for k, v in power_def_map.items():
-                    if _norm_key(k) == _norm_key(name):
-                        tmpl = v
-                        break
-                desc = _sub_x(tmpl, amount) if tmpl is not None else None
-                row: dict[str, Any] = {"name": name}
-                if amount is not None:
-                    row["amount"] = amount
-                if desc:
-                    row["description"] = desc
-                out.append(row)
-            return out
-
-        # Hand cards (uuid-based for PLAY; do NOT expose positional indices, which drift).
-        hand_out: list[dict[str, Any]] = []
-        used_card_names: list[str] = []
-        for i, c in enumerate(hand_cs):
-            if not isinstance(c, dict):
-                continue
-            name = _safe_str(c.get("name"))
-            if name == "N/A":
-                continue
-            card_uuid = c.get("uuid")
-            if not isinstance(card_uuid, str) or not card_uuid.strip():
-                # If uuid is missing, omit the card to avoid producing unusable PLAY actions.
-                continue
-            used_card_names.append(name)
-            hand_out.append(
-                {
-                    "uuid": card_uuid.strip(),
-                    "name": name,
-                    "cost": c.get("cost"),
-                    "requires_target": c.get("has_target"),
-                    "playable": c.get("is_playable"),
-                }
-            )
-
-        # Deduplicated card descriptions (only for cards present in hand).
-        card_descriptions: dict[str, str] = {}
-        for nm in used_card_names:
-            if nm in card_desc_map:
-                card_descriptions[nm] = card_desc_map[nm]
-
-        # Monsters (0-based indices for targets).
-        monsters_out: list[dict[str, Any]] = []
-        for mi, m in enumerate(monsters_cs):
-            if not isinstance(m, dict):
-                continue
-            monsters_out.append(
-                {
-                    "index": mi,
-                    "name": _safe_str(m.get("name")),
-                    "hp": f"{_safe_str(m.get('current_hp'))}/{_safe_str(m.get('max_hp'))}",
-                    "block": m.get("block"),
-                    "intent": m.get("intent"),
-                    "powers": render_power_list(m.get("powers")),
-                }
-            )
-
-        # Player basics.
-        player_block = player_cs.get("block")
-        player_hp = f"{_safe_str(player_cs.get('current_hp', game_state.get('current_hp')))}/{_safe_str(player_cs.get('max_hp', game_state.get('max_hp')))}"
-        player_energy = player_cs.get("energy")
-
-        # Relics/potions from game_state (not combat_state).
-        relics_out: list[dict[str, Any]] = []
-        for r in _safe_list(game_state.get("relics")):
-            if not isinstance(r, dict):
-                continue
-            row: dict[str, Any] = {"name": _safe_str(r.get("name"))}
-            if r.get("counter") is not None:
-                row["counter"] = r.get("counter")
-            relics_out.append(row)
-
-        potions_out: list[dict[str, Any]] = []
-        for si, p in enumerate(_safe_list(game_state.get("potions"))):
-            if not isinstance(p, dict):
-                continue
-            potions_out.append(
-                {
-                    "slot": si,
-                    "name": _safe_str(p.get("name")),
-                    "can_use": p.get("can_use"),
-                    "can_discard": p.get("can_discard"),
-                    "requires_target": p.get("requires_target"),
-                }
-            )
-
-        turn_num = combat_state.get("turn")
-        dyn: dict[str, Any] = {
-            "scene": "COMBAT",
-            "screen_type": game_state.get("screen_type"),
-            "ready_for_command": state.get("ready_for_command"),
-            "in_game": state.get("in_game"),
-            "available_commands": _safe_list(state.get("available_commands")),
-            "turn": {
-                "number": turn_num,
-                "is_first_turn": (
-                    True
-                    if turn_num == 1
-                    else False if isinstance(turn_num, int) else None
-                ),
-                "cards_discarded_this_turn": combat_state.get(
-                    "cards_discarded_this_turn"
-                ),
-            },
-            "power_definitions": power_def_map,
-            "player": {
-                "class": game_state.get("class"),
-                "hp": player_hp,
-                "block": player_block,
-                "energy": player_energy,
-                "powers": render_power_list(player_cs.get("powers")),
-                "relics": relics_out,
-                "potions": potions_out,
-            },
-            "hand": hand_out,
-            "card_descriptions": card_descriptions,
-            "monsters": monsters_out,
-            "piles": {
-                "draw_pile": {
-                    "size": len(draw_pile_cs),
-                    "preview": _count_cards_by_name(draw_pile_cs),
-                },
-                "discard_pile": {
-                    "size": len(discard_pile_cs),
-                    "preview": _count_cards_by_name(discard_pile_cs),
-                },
-                "exhaust_pile": {
-                    "size": len(exhaust_pile_cs),
-                    "preview": _count_cards_by_name(exhaust_pile_cs),
-                },
-            },
-        }
 
         history: list[Any] = []
         if isinstance(runtime, dict):
@@ -844,11 +713,8 @@ class PromptEngine:
             if isinstance(maybe, list):
                 history = maybe
 
-        extra_lines: list[str] = [
+        extra_lines = [
             self._render_combat_history_command_block(history),
-            "",
-            "combat_context (structured json):",
-            _as_json(dyn),
         ]
 
         return self._build_prompt(
