@@ -107,6 +107,13 @@ def _base_state(
         },
     }
 
+def _state_with_deck(
+    *, screen_type: str = "MAP", deck: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    s = _base_state(screen_type=screen_type)
+    s["game_state"]["deck"] = deck or []
+    return s
+
 
 class TestSuggestionGenerator:
     def test_trigger_conditions_skip(self) -> None:
@@ -481,5 +488,69 @@ class TestSuggestionGenerator:
             assert result is None
             assert gen.get_intent_validation_failed() is True
 
+        finally:
+            gen.shutdown()
+
+    def test_deck_summary_needs_update_is_set_on_startup_and_injected_to_runtime(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"ok"}')
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            state = _state_with_deck(
+                screen_type="MAP",
+                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+            )
+            _ = gen.render_prompt(state)
+            assert pe.calls
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            assert runtime.get("deck_summary_needs_update") is True
+            assert runtime.get("deck_summary") == ""
+        finally:
+            gen.shutdown()
+
+    def test_deck_summary_request_updates_memory_and_clears_needs_update(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"memory":{"deck_summary":{"summary":"We are a block deck. Play defensively and scale.","key_cards":["Ghostly Armor"]}}}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            state = _state_with_deck(
+                screen_type="MAP",
+                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+            )
+            fut = gen.request_deck_summary(state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+            assert isinstance(r.deck_summary, dict)
+            assert "block deck" in str(r.deck_summary.get("summary", "")).lower()
+            assert r.deck_summary.get("key_cards") == ["Ghostly Armor"]
+
+            # Next prompt render should include stored deck_summary and not require update.
+            _ = gen.render_prompt(state)
+            _scene, _state2, _knowledge, runtime = pe.calls[-1]
+            assert runtime.get("deck_summary_needs_update") is False
+            assert "block deck" in str(runtime.get("deck_summary", "")).lower()
+        finally:
+            gen.shutdown()
+
+    def test_request_suggestion_is_gated_by_deck_summary_update(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(raw_text='{"memory":{"deck_summary":{"summary":"ok","key_cards":[]}}}')
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            state = _state_with_deck(
+                screen_type="MAP",
+                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+            )
+            # First request should be gated (returns None) and triggers a deck summary request.
+            fut = gen.request_suggestion(state)
+            assert fut is None
+            # Ensure the deck summary future completes.
+            ds_fut = getattr(gen, "_deck_summary_future", None)
+            assert ds_fut is not None
+            ds_res = ds_fut.result(timeout=2.0)
+            assert getattr(ds_res, "errors", []) == []
         finally:
             gen.shutdown()

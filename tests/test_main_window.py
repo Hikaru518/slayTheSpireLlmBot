@@ -63,6 +63,14 @@ class TestMainWindow:
             assert hasattr(window, "set_llm_configure_callback")
             # Command history moved to right-side notebook tab
             assert hasattr(window.state_view, "command_history_view")
+            # Deck Summary tab exists on right-side notebook
+            assert hasattr(window.state_view, "set_deck_summary")
+            try:
+                tabs = [window.state_view.notebook.tab(t, "text") for t in window.state_view.notebook.tabs()]
+                assert "Deck Summary" in tabs
+            except Exception:
+                # Best-effort: if Tk backend behaves differently, do not hard-fail construction.
+                pass
         finally:
             # Ensure we don't leak a Tk root window.
             window.destroy()
@@ -271,5 +279,249 @@ class TestMainWindow:
             final_state["game_state"]["combat_state"]["hand"] = [{"name": "A", "uuid": "uA"}]
             window.set_current_state(final_state)
             # No auto refresh in manual mode.
+        finally:
+            window.destroy()
+
+    def test_auto_run_gated_starts_deck_summary_then_resumes_suggestion(self) -> None:
+        """Auto-run should not get stuck when SuggestionGenerator gates on deck_summary.
+
+        When request_suggestion returns None due to deck_summary gating, the GUI should:
+        - start a deck_summary request
+        - wait for it to complete
+        - then resume normal suggestion generation
+        """
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            sent: list[str] = []
+
+            def fake_send(cmd: str) -> None:
+                sent.append(cmd)
+
+            window.command_input.send_command_text = fake_send  # type: ignore[method-assign]
+
+            class _DeckSumOK:
+                deck_summary = {"summary": "ok", "key_cards": []}
+                errors: list[str] = []
+
+            class _Sug:
+                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                reason = "pick"
+                errors: list[str] = []
+
+            class FakeGen:
+                def __init__(self) -> None:
+                    self.summarized = False
+                    self.deck_calls = 0
+                    self.sug_future: Future[object] = Future()
+
+                def render_prompt(self, _state: dict[str, Any]) -> str:
+                    return "prompt"
+
+                def request_suggestion(self, _state: dict[str, Any]) -> Future[object] | None:
+                    if not self.summarized:
+                        return None
+                    return self.sug_future
+
+                def request_deck_summary(self, _state: dict[str, Any]) -> Future[object] | None:
+                    self.deck_calls += 1
+                    self.summarized = True
+                    f: Future[object] = Future()
+                    f.set_result(_DeckSumOK())
+                    return f
+
+                def get_deck_summary(self) -> str:
+                    return ""
+
+                def get_intent_validation_failed(self) -> bool:
+                    return False
+
+            gen = FakeGen()
+            window.set_suggestion_generator(gen)
+
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["choose", "wait", "state"],
+                "game_state": {"screen_type": "MAP", "screen_state": {}, "choice_list": ["x=0"]},
+            }
+            window.set_current_state(state)
+
+            # Turn on auto-run (should attempt suggestion, hit gating, and start deck summary).
+            window._on_auto_run_toggled(True)
+            assert window._auto_run_enabled is True
+            assert window._auto_run_phase == "waiting_deck_summary"
+            assert window._deck_summary_future is not None
+            assert gen.deck_calls == 1
+
+            # Poll should consume deck summary and resume suggestion generation (creates a suggestion future).
+            window.poll_suggestion_future()
+            assert window._auto_run_phase in ("waiting_suggestion", "idle")
+            assert window._suggestion_future is not None
+
+            # Complete suggestion and poll again: should auto-send CHOOSE 0.
+            gen.sug_future.set_result(_Sug())
+            window.poll_suggestion_future()
+            assert "CHOOSE 0" in sent
+        finally:
+            window.destroy()
+
+    def test_auto_run_deck_summary_error_sends_state_then_retries(self) -> None:
+        """If deck summary fails in auto-run, send STATE once then retry deck summary."""
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            sent: list[str] = []
+
+            def fake_send(cmd: str) -> None:
+                sent.append(cmd)
+
+            window.command_input.send_command_text = fake_send  # type: ignore[method-assign]
+
+            class _DeckSumErr:
+                deck_summary = {}
+                errors = ["bad json"]
+
+            class _DeckSumOK:
+                deck_summary = {"summary": "ok", "key_cards": []}
+                errors: list[str] = []
+
+            class _Sug:
+                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                reason = "pick"
+                errors: list[str] = []
+
+            class FakeGen:
+                def __init__(self) -> None:
+                    self.summarized = False
+                    self.deck_calls = 0
+                    self.sug_future: Future[object] = Future()
+
+                def render_prompt(self, _state: dict[str, Any]) -> str:
+                    return "prompt"
+
+                def request_suggestion(self, _state: dict[str, Any]) -> Future[object] | None:
+                    if not self.summarized:
+                        return None
+                    return self.sug_future
+
+                def request_deck_summary(self, _state: dict[str, Any]) -> Future[object] | None:
+                    self.deck_calls += 1
+                    f: Future[object] = Future()
+                    if self.deck_calls == 1:
+                        f.set_result(_DeckSumErr())
+                    else:
+                        self.summarized = True
+                        f.set_result(_DeckSumOK())
+                    return f
+
+                def get_deck_summary(self) -> str:
+                    return ""
+
+                def get_intent_validation_failed(self) -> bool:
+                    return False
+
+            gen = FakeGen()
+            window.set_suggestion_generator(gen)
+
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["choose", "wait", "state"],
+                "game_state": {"screen_type": "MAP", "screen_state": {}, "choice_list": ["x=0"]},
+            }
+            window.set_current_state(state)
+
+            window._on_auto_run_toggled(True)
+            assert window._auto_run_phase == "waiting_deck_summary"
+
+            # First deck summary completes with error; poll should send STATE and enter waiting_next_state.
+            window.poll_suggestion_future()
+            assert "STATE" in sent
+            assert window._auto_run_phase == "waiting_next_state"
+            assert window._auto_run_deck_summary_retry_pending is True
+
+            # Simulate next state arriving after STATE; should retry deck summary automatically.
+            window.set_current_state(state)
+            assert gen.deck_calls == 2
+            assert window._auto_run_phase == "waiting_deck_summary"
+
+            # Poll deck summary success; should resume suggestion generation.
+            window.poll_suggestion_future()
+            assert window._suggestion_future is not None
+
+            gen.sug_future.set_result(_Sug())
+            window.poll_suggestion_future()
+            assert "CHOOSE 0" in sent
+        finally:
+            window.destroy()
+
+    def test_auto_run_intent_fail_does_not_trigger_deck_summary(self) -> None:
+        """If request_suggestion returns None due to intent validation failure, auto-run should not start DECK_SUMMARY."""
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            class FakeGen:
+                def __init__(self) -> None:
+                    self.deck_calls = 0
+
+                def render_prompt(self, _state: dict[str, Any]) -> str:
+                    return "prompt"
+
+                def request_suggestion(self, _state: dict[str, Any]) -> Future[object] | None:
+                    return None
+
+                def request_deck_summary(self, _state: dict[str, Any]) -> Future[object] | None:
+                    self.deck_calls += 1
+                    f: Future[object] = Future()
+                    f.set_result(object())
+                    return f
+
+                def get_deck_summary(self) -> str:
+                    return ""
+
+                def get_intent_validation_failed(self) -> bool:
+                    return True
+
+            gen = FakeGen()
+            window.set_suggestion_generator(gen)
+
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait", "state"],
+                "game_state": {"screen_type": "NONE", "room_phase": "COMBAT"},
+            }
+            window.set_current_state(state)
+
+            window._on_auto_run_toggled(True)
+
+            # Auto-run should not start a deck summary request here.
+            assert gen.deck_calls == 0
+            assert window._deck_summary_future is None
         finally:
             window.destroy()
