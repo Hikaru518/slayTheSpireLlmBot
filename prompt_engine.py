@@ -417,6 +417,7 @@ class PromptEngine:
         self._shared_static_template: str | None = None
         self._combat_static_template: str | None = None
         self._combat_history_template: str | None = None
+        self._combat_reward_history_template: str | None = None
         try:
             self._shared_static_template = self._template_loader.load_expanded(
                 "shared/static_instructions.md"
@@ -435,6 +436,12 @@ class PromptEngine:
             ).strip()
         except Exception:
             self._combat_history_template = None
+        try:
+            self._combat_reward_history_template = self._template_loader.load_expanded(
+                "combat_reward/history_suggestions.md"
+            ).strip()
+        except Exception:
+            self._combat_reward_history_template = None
 
         # Hard prompt token limit guardrail (approximate; overestimates).
         self._prompt_max_tokens = (
@@ -593,6 +600,17 @@ class PromptEngine:
         )
         return self._template_loader.render_text(
             tpl, vars={"history_commands_json": _as_json(history)}
+        ).strip()
+
+    def _render_reward_history_block(self, history: list[Any]) -> str:
+        tpl = (
+            self._combat_reward_history_template
+            if isinstance(self._combat_reward_history_template, str)
+            and self._combat_reward_history_template.strip()
+            else "reward_history (reward flow; latest LLM suggestions; json list):\n{{var:reward_history_json}}\n"
+        )
+        return self._template_loader.render_text(
+            tpl, vars={"reward_history_json": _as_json(history)}
         ).strip()
 
     def _render_common_state_info(self, state: dict[str, Any]) -> str:
@@ -812,7 +830,7 @@ class PromptEngine:
         return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
 
     def _render_combat_reward(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for COMBAT_REWARD scene."""
         scene_instructions = "\n".join(
@@ -823,6 +841,13 @@ class PromptEngine:
         )
 
         extra_lines: list[str] = []
+        history: list[Any] = []
+        if isinstance(runtime, dict):
+            maybe = runtime.get("reward_history")
+            if isinstance(maybe, list):
+                history = maybe
+        extra_lines.append(self._render_reward_history_block(history))
+
         game_state = _safe_dict(state.get("game_state"))
         choice_list = _safe_list(game_state.get("choice_list"))
         if choice_list:

@@ -11,8 +11,9 @@ This module must not print to stdout (stdout is protocol-only).
 
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import threading
 import time
@@ -46,6 +47,50 @@ class SuggestionResultV03:
     reason: str
     errors: list[str]
     format: str = "instruction_list_v0_3_obj"
+
+
+@dataclass
+class RewardFlowHistoryBuffer:
+    """Rolling history for the reward-flow (COMBAT_REWARD <-> CARD_REWARD).
+
+    Stores recent LLM suggestions as {action, reason} pairs.
+
+    Reset rules:
+    - Clear when leaving reward screens (scene_type not in {COMBAT_REWARD, CARD_REWARD})
+    - Clear when floor changes (best-effort) to avoid cross-floor leakage
+    """
+
+    max_entries: int = 5
+    _floor: int | None = None
+    _entries: deque[dict[str, Any]] = field(default_factory=deque)
+
+    def reset_if_needed(self, *, scene_type: str, state: dict[str, Any]) -> None:
+        st = str(scene_type or "").strip().upper()
+        if st not in ("COMBAT_REWARD", "CARD_REWARD"):
+            self._floor = None
+            self._entries.clear()
+            return
+
+        gs = _safe_dict(state.get("game_state"))
+        floor = gs.get("floor")
+        if isinstance(floor, int):
+            if self._floor is None:
+                self._floor = floor
+            elif floor != self._floor:
+                self._floor = floor
+                self._entries.clear()
+
+    def append_suggestion(self, action: Any, reason: Any) -> None:
+        a = str(action).strip() if action is not None else ""
+        r = str(reason).strip() if reason is not None else ""
+        if not a and not r:
+            return
+        self._entries.append({"action": a, "reason": r})
+        while len(self._entries) > int(self.max_entries):
+            self._entries.popleft()
+
+    def to_list(self) -> list[dict[str, Any]]:
+        return list(self._entries)
 
 
 def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
@@ -506,6 +551,9 @@ class SuggestionGenerator:
         # Per-combat per-turn prompt history (LLM suggestions only).
         self._combat_turn_history = TurnHistoryBuffer(max_entries=5)
 
+        # Reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
+        self._reward_flow_history = RewardFlowHistoryBuffer(max_entries=5)
+
         # T6: Intent validation retry state
         self._intent_validation_failed: bool = False
 
@@ -610,12 +658,16 @@ class SuggestionGenerator:
                     )
 
             runtime: dict[str, Any] = {}
-            if scene_type == "COMBAT":
-                with self._lock:
+            with self._lock:
+                # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
+                self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+
+                if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    runtime = {
-                        "history_commands": self._combat_turn_history.to_list(),
-                    }
+                    runtime["history_commands"] = self._combat_turn_history.to_list()
+
+                if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
+                    runtime["reward_history"] = self._reward_flow_history.to_list()
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -696,6 +748,16 @@ class SuggestionGenerator:
         if not ok:
             logger.debug("Suggestion trigger skipped: %s", reason)
             return None
+
+        # Keep reward-flow history lifecycle correct even if we later skip due to intent/rate-limit.
+        try:
+            game_state = _safe_dict(state.get("game_state"))
+            inferred = _infer_scene_type(game_state)
+            with self._lock:
+                self._reward_flow_history.reset_if_needed(scene_type=inferred, state=state)
+        except Exception:
+            # Best-effort; history must never break suggestion generation.
+            pass
 
         # T6: Check monster intents in COMBAT scene
         intent_ok, intent_reason = _check_intent_valid(state)
@@ -841,12 +903,16 @@ class SuggestionGenerator:
                     )
 
             runtime: dict[str, Any] = {}
-            if scene_type == "COMBAT":
-                with self._lock:
+            with self._lock:
+                # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
+                self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+
+                if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    runtime = {
-                        "history_commands": self._combat_turn_history.to_list(),
-                    }
+                    runtime["history_commands"] = self._combat_turn_history.to_list()
+
+                if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
+                    runtime["reward_history"] = self._reward_flow_history.to_list()
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -1007,6 +1073,22 @@ class SuggestionGenerator:
                     first = parsed.action_list[0]
                     self._combat_turn_history.append_suggestion(
                         _action_obj_to_display(first), parsed.reason, state
+                    )
+
+        # Record reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
+        if (
+            scene_type in ("COMBAT_REWARD", "CARD_REWARD")
+            and parsed.action_list
+            and (not parsed.errors)
+        ):
+            with self._lock:
+                if gen_id == self._generation_id:
+                    self._reward_flow_history.reset_if_needed(
+                        scene_type=scene_type, state=state
+                    )
+                    first = parsed.action_list[0]
+                    self._reward_flow_history.append_suggestion(
+                        _action_obj_to_display(first), parsed.reason
                     )
 
         logger.info(

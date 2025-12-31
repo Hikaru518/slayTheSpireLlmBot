@@ -65,6 +65,35 @@ class TestPromptEngine:
             in prompt
         )
 
+    def test_combat_reward_includes_reward_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="COMBAT_REWARD",
+            state={},
+            knowledge={},
+            runtime={
+                "reward_history": [
+                    {"action": "CHOOSE card", "reason": "pick a card reward"}
+                ]
+            },
+        )
+        assert "reward_history" in prompt
+        assert '[{"action":"CHOOSE card","reason":"pick a card reward"}]' in prompt
+
+    def test_card_reward_does_not_include_reward_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="CARD_REWARD",
+            state={},
+            knowledge={},
+            runtime={
+                "reward_history": [
+                    {"action": "CHOOSE 0", "reason": "would be shown only in COMBAT_REWARD"}
+                ]
+            },
+        )
+        assert "reward_history (reward flow" not in prompt
+
     def test_raw_state_mode_includes_full_state_json(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
