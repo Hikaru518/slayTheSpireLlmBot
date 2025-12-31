@@ -7,7 +7,7 @@ Implements three-way logging output:
 3. GUI queue: Custom QueueHandler that writes log lines to a queue for GUI display
 
 Log file naming format: YYYY-MM-DD-HHMMSS-bot.log
-Log directory: llm_slay_the_spire_log folder under the user's startup directory
+Log directory: typically `llm_slay_the_spire_log/` under the project root (see `config.BOT_LOG_DIR`).
 """
 
 import logging
@@ -84,7 +84,7 @@ class LoggingConfig:
         Initialize logging configuration
 
         Args:
-            log_dir: Log directory path (e.g., llm_slay_the_spire_log under current working directory)
+            log_dir: Log directory path (typically `llm_slay_the_spire_log/` under project root)
             log_level: Log level (default: logging.DEBUG)
             log_queue: Log queue for GUI display (optional, if None then GUI handler is not created)
         """

@@ -10,12 +10,15 @@ from pathlib import Path
 from typing import Literal, Mapping, TypedDict, cast
 
 # Directory to store command log files.
-COMMAND_LOG_DIR: Path = Path("command_logs")
+# IMPORTANT: anchor to project root; do NOT rely on process cwd (CommunicationMod may
+# launch Python with a different working directory).
+COMMAND_LOG_DIR: Path = Path(__file__).resolve().parent / "command_logs"
 # File name for command log entries. Appended in command_input.
 COMMAND_LOG_FILE: str = "commands.log"
 
 # Directory to store bot runtime logs (stderr/file/GUI queue share the same source).
-BOT_LOG_DIR: Path = Path("llm_slay_the_spire_log")
+# IMPORTANT: anchor to project root; do NOT rely on process cwd.
+BOT_LOG_DIR: Path = Path(__file__).resolve().parent / "llm_slay_the_spire_log"
 
 LLMProvider = Literal["deepseek", "openai", "glm"]
 

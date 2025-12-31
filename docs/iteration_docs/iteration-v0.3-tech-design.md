@@ -628,7 +628,7 @@ v0.3 在现有模块基础上新增/强化以下能力模块（均在 Python 客
 
 **关键输入**
 
-- 结构化 combat_context（现有 `PromptEngine._render_combat` 已输出 structured json：手牌、能量、怪物 intent/powers、牌堆摘要等）
+- raw state JSON（当前 `PromptEngine._build_prompt` 会在 dynamic context 中注入 `state_json (raw, pretty)`）
 - DeckSummary（若存在，作为附加上下文）
 - 近期回合内历史建议（现有 `TurnHistoryBuffer` 已提供 recent suggestions）
 

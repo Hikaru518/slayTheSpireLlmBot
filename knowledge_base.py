@@ -22,7 +22,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_KNOWLEDGE_DIR: Path = Path("game_knowledge")
+# Project-root anchored knowledge directory (do NOT rely on process cwd, since
+# CommunicationMod may launch Python with a different working directory).
+DEFAULT_KNOWLEDGE_DIR: Path = Path(__file__).resolve().parent / "game_knowledge"
 
 
 def _norm_key(name: str) -> str:
