@@ -11,8 +11,9 @@ This module must not print to stdout (stdout is protocol-only).
 
 from __future__ import annotations
 
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import threading
 import time
@@ -45,7 +46,53 @@ class SuggestionResultV03:
     action_list: list[dict[str, Any]]
     reason: str
     errors: list[str]
+    # Optional memory payload returned by LLM (e.g. {"deck_summary": "..."}).
+    memory: dict[str, Any] | None = None
     format: str = "instruction_list_v0_3_obj"
+
+
+@dataclass
+class RewardFlowHistoryBuffer:
+    """Rolling history for the reward-flow (COMBAT_REWARD <-> CARD_REWARD).
+
+    Stores recent LLM suggestions as {action, reason} pairs.
+
+    Reset rules:
+    - Clear when leaving reward screens (scene_type not in {COMBAT_REWARD, CARD_REWARD})
+    - Clear when floor changes (best-effort) to avoid cross-floor leakage
+    """
+
+    max_entries: int = 5
+    _floor: int | None = None
+    _entries: deque[dict[str, Any]] = field(default_factory=deque)
+
+    def reset_if_needed(self, *, scene_type: str, state: dict[str, Any]) -> None:
+        st = str(scene_type or "").strip().upper()
+        if st not in ("COMBAT_REWARD", "CARD_REWARD"):
+            self._floor = None
+            self._entries.clear()
+            return
+
+        gs = _safe_dict(state.get("game_state"))
+        floor = gs.get("floor")
+        if isinstance(floor, int):
+            if self._floor is None:
+                self._floor = floor
+            elif floor != self._floor:
+                self._floor = floor
+                self._entries.clear()
+
+    def append_suggestion(self, action: Any, reason: Any) -> None:
+        a = str(action).strip() if action is not None else ""
+        r = str(reason).strip() if reason is not None else ""
+        if not a and not r:
+            return
+        self._entries.append({"action": a, "reason": r})
+        while len(self._entries) > int(self.max_entries):
+            self._entries.popleft()
+
+    def to_list(self) -> list[dict[str, Any]]:
+        return list(self._entries)
 
 
 def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
@@ -89,7 +136,122 @@ def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
     else:
         errors.append("reason must be a string")
 
-    return SuggestionResultV03(action_list=action_list, reason=reason, errors=errors)
+    memory = obj.get("memory")
+    memory_dict = dict(memory) if isinstance(memory, dict) else None
+
+    return SuggestionResultV03(
+        action_list=action_list, reason=reason, errors=errors, memory=memory_dict
+    )
+
+
+@dataclass(frozen=True)
+class DeckSummaryResult:
+    """Result of a dedicated deck summary request."""
+
+    deck_summary: dict[str, Any]
+    errors: list[str]
+    raw: str = ""
+
+
+def _parse_deck_summary_only_strict_json(raw_text: str) -> DeckSummaryResult:
+    """Parse strict deck-summary-only JSON.
+
+    Expected shape (strict):
+      {"memory":{"deck_summary":{"summary":"...","key_cards":["..."]}}}
+    """
+    cleaned = strip_code_fences(raw_text or "")
+    obj = extract_first_json_object(cleaned)
+    if obj is None:
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["LLM output is not a JSON object (deck_summary strict mode)."],
+            raw=cleaned,
+        )
+
+    # Strict top-level keys.
+    if set(obj.keys()) != {"memory"}:
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=[f"DECK_SUMMARY: top-level keys must be ['memory'], got: {sorted(obj.keys())}"],
+            raw=cleaned,
+        )
+
+    mem = obj.get("memory")
+    if not isinstance(mem, dict):
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["DECK_SUMMARY: memory must be an object"],
+            raw=cleaned,
+        )
+
+    if set(mem.keys()) != {"deck_summary"}:
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=[
+                f"DECK_SUMMARY: memory keys must be ['deck_summary'], got: {sorted(mem.keys())}"
+            ],
+            raw=cleaned,
+        )
+
+    ds = mem.get("deck_summary")
+    if not isinstance(ds, dict):
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["DECK_SUMMARY: memory.deck_summary must be an object"],
+            raw=cleaned,
+        )
+
+    # Strict deck_summary keys.
+    if set(ds.keys()) != {"summary", "key_cards"}:
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=[
+                "DECK_SUMMARY: memory.deck_summary keys must be ['summary','key_cards'], "
+                f"got: {sorted(ds.keys())}"
+            ],
+            raw=cleaned,
+        )
+
+    summary = ds.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["DECK_SUMMARY: memory.deck_summary.summary must be a non-empty string"],
+            raw=cleaned,
+        )
+
+    key_cards_raw = ds.get("key_cards")
+    if not isinstance(key_cards_raw, list):
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["DECK_SUMMARY: memory.deck_summary.key_cards must be a list of strings"],
+            raw=cleaned,
+        )
+
+    key_cards: list[str] = []
+    for i, x in enumerate(key_cards_raw):
+        if not isinstance(x, str) or not x.strip():
+            return DeckSummaryResult(
+                deck_summary={},
+                errors=[
+                    f"DECK_SUMMARY: memory.deck_summary.key_cards[{i}] must be a non-empty string"
+                ],
+                raw=cleaned,
+            )
+        key_cards.append(x.strip())
+
+    if len(key_cards) > 5:
+        return DeckSummaryResult(
+            deck_summary={},
+            errors=["DECK_SUMMARY: memory.deck_summary.key_cards must have at most 5 items"],
+            raw=cleaned,
+        )
+
+    return DeckSummaryResult(
+        deck_summary={"summary": summary.strip(), "key_cards": key_cards},
+        errors=[],
+        raw=cleaned,
+    )
 
 
 def _action_obj_type(action: dict[str, Any]) -> str:
@@ -303,6 +465,124 @@ def _infer_scene_type(game_state: dict[str, Any]) -> str:
     return screen_type if screen_type else "NONE"
 
 
+@dataclass(frozen=True)
+class DeckFingerprint:
+    """Stable deck fingerprint used to detect additions/removals/upgrades.
+
+    - Prefer uuid-based identity when available.
+    - Fallback to a coarse (id/name + upgrades) counter when uuid is missing.
+    """
+
+    by_uuid: dict[str, int]
+    uuid_to_name: dict[str, str]
+    fallback_counts: dict[str, int]
+
+
+def _deck_fingerprint_from_state(state: dict[str, Any]) -> DeckFingerprint | None:
+    gs = _safe_dict(state.get("game_state"))
+    deck = _safe_list(gs.get("deck"))
+    if not deck:
+        return None
+
+    by_uuid: dict[str, int] = {}
+    uuid_to_name: dict[str, str] = {}
+    fallback_counts: dict[str, int] = {}
+
+    for c in deck:
+        if not isinstance(c, dict):
+            continue
+        upgrades = c.get("upgrades")
+        up = upgrades if isinstance(upgrades, int) else 0
+        uuid_v = c.get("uuid")
+        name_v = c.get("name")
+        cid_v = c.get("id")
+
+        if isinstance(uuid_v, str) and uuid_v.strip():
+            u = uuid_v.strip()
+            by_uuid[u] = up
+            if isinstance(name_v, str) and name_v.strip():
+                uuid_to_name[u] = name_v.strip()
+            continue
+
+        # Fallback: count by (id/name + upgrades). This is best-effort and may merge copies.
+        base = None
+        if isinstance(cid_v, str) and cid_v.strip():
+            base = cid_v.strip()
+        elif isinstance(name_v, str) and name_v.strip():
+            base = name_v.strip()
+        else:
+            continue
+        key = f"{base}@{up}"
+        fallback_counts[key] = int(fallback_counts.get(key, 0)) + 1
+
+    # If we couldn't fingerprint anything meaningful, treat as absent.
+    if (not by_uuid) and (not fallback_counts):
+        return None
+
+    return DeckFingerprint(by_uuid=by_uuid, uuid_to_name=uuid_to_name, fallback_counts=fallback_counts)
+
+
+def _format_deck_change_notes(
+    prev: DeckFingerprint | None, cur: DeckFingerprint
+) -> str:
+    if prev is None:
+        return "deck_change_notes: initial deck snapshot"
+
+    added: list[str] = []
+    removed: list[str] = []
+    upgraded: list[str] = []
+
+    prev_uuids = set(prev.by_uuid.keys())
+    cur_uuids = set(cur.by_uuid.keys())
+
+    for u in sorted(cur_uuids - prev_uuids):
+        name = cur.uuid_to_name.get(u) or "<unknown>"
+        added.append(f"+ {name} (uuid={u})")
+
+    for u in sorted(prev_uuids - cur_uuids):
+        name = prev.uuid_to_name.get(u) or "<unknown>"
+        removed.append(f"- {name} (uuid={u})")
+
+    for u in sorted(prev_uuids & cur_uuids):
+        pu = prev.by_uuid.get(u)
+        cu = cur.by_uuid.get(u)
+        if isinstance(pu, int) and isinstance(cu, int) and pu != cu:
+            name = cur.uuid_to_name.get(u) or prev.uuid_to_name.get(u) or "<unknown>"
+            upgraded.append(f"^ {name} (upgrades {pu} -> {cu}, uuid={u})")
+
+    # Fallback counts (coarse add/remove, because we can't reliably detect upgrades without uuid).
+    prev_fb = prev.fallback_counts
+    cur_fb = cur.fallback_counts
+    fb_added: list[str] = []
+    fb_removed: list[str] = []
+    for k in sorted(set(cur_fb.keys()) | set(prev_fb.keys())):
+        a = int(cur_fb.get(k, 0))
+        b = int(prev_fb.get(k, 0))
+        if a > b:
+            fb_added.append(f"+ {k} x{a - b}")
+        elif b > a:
+            fb_removed.append(f"- {k} x{b - a}")
+
+    def _cap(xs: list[str], n: int = 5) -> list[str]:
+        return xs[:n]
+
+    lines: list[str] = ["deck_change_notes:"]
+    if upgraded:
+        lines.append("upgraded:")
+        lines.extend(_cap(upgraded))
+    if added or fb_added:
+        lines.append("added:")
+        lines.extend(_cap(added + fb_added))
+    if removed or fb_removed:
+        lines.append("removed:")
+        lines.extend(_cap(removed + fb_removed))
+
+    # Keep it short; if nothing detected, still return a marker.
+    if len(lines) == 1:
+        return "deck_change_notes: (no detectable changes)"
+    return "\n".join(lines)
+
+
 def _check_intent_valid(state: dict[str, Any]) -> tuple[bool, str]:
     """Check if monster intents in COMBAT scene are valid.
 
@@ -506,6 +786,17 @@ class SuggestionGenerator:
         # Per-combat per-turn prompt history (LLM suggestions only).
         self._combat_turn_history = TurnHistoryBuffer(max_entries=5)
 
+        # Reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
+        self._reward_flow_history = RewardFlowHistoryBuffer(max_entries=5)
+
+        # Deck summary memory (updated only when needed).
+        self._deck_summary: dict[str, Any] | None = None
+        self._deck_fingerprint: DeckFingerprint | None = None
+        # Only becomes True after we have a deck snapshot (so we don't block scenes without deck info).
+        self._deck_summary_needs_update: bool = False
+        self._deck_change_notes: str = ""
+        self._deck_summary_future: Future[Any] | None = None
+
         # T6: Intent validation retry state
         self._intent_validation_failed: bool = False
 
@@ -610,12 +901,24 @@ class SuggestionGenerator:
                     )
 
             runtime: dict[str, Any] = {}
-            if scene_type == "COMBAT":
-                with self._lock:
+            with self._lock:
+                # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
+                self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+
+                # Deck summary tracking (all scenes).
+                self._update_deck_summary_state_locked(scene_type=scene_type, state=state)
+
+                if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    runtime = {
-                        "history_commands": self._combat_turn_history.to_list(),
-                    }
+                    runtime["history_commands"] = self._combat_turn_history.to_list()
+
+                if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
+                    runtime["reward_history"] = self._reward_flow_history.to_list()
+
+                runtime["deck_summary"] = self._deck_summary_to_text(self._deck_summary)
+                runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
+                if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
+                    runtime["deck_change_notes"] = self._deck_change_notes.strip()
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -627,6 +930,54 @@ class SuggestionGenerator:
         except Exception as e:
             logger.exception("Failed to render prompt for display")
             return None
+
+    def render_deck_summary_prompt(self, state: dict[str, Any]) -> str | None:
+        """Render the dedicated DECK_SUMMARY prompt for UI display."""
+        try:
+            if not isinstance(state, dict):
+                return None
+            if state.get("in_game") is not True:
+                return None
+            fp = _deck_fingerprint_from_state(state)
+            if fp is None:
+                return None
+            with self._lock:
+                runtime: dict[str, Any] = {
+                    "deck_summary": self._deck_summary_to_text(self._deck_summary),
+                }
+                if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
+                    runtime["deck_change_notes"] = self._deck_change_notes.strip()
+            return self.prompt_engine.render(
+                scene_type="DECK_SUMMARY",
+                state=state,
+                knowledge={},
+                runtime=runtime,
+            )
+        except Exception:
+            return None
+
+    def get_deck_summary(self) -> str:
+        """Return the current in-memory deck_summary as human-readable text (thread-safe)."""
+        with self._lock:
+            return self._deck_summary_to_text(self._deck_summary)
+
+    @staticmethod
+    def _deck_summary_to_text(deck_summary: dict[str, Any] | None) -> str:
+        """Render deck_summary object to a compact readable block for prompts/UI."""
+        if not isinstance(deck_summary, dict):
+            return ""
+        summary = deck_summary.get("summary")
+        key_cards = deck_summary.get("key_cards")
+        if not isinstance(summary, str) or not summary.strip():
+            return ""
+        s = summary.strip()
+        out_lines = [s]
+        if isinstance(key_cards, list):
+            cards = [str(x).strip() for x in key_cards if isinstance(x, str) and str(x).strip()]
+            if cards:
+                out_lines.append("")
+                out_lines.append("key_cards: " + ", ".join(cards[:5]))
+        return "\n".join(out_lines).strip()
 
     def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
         if not isinstance(state, dict):
@@ -697,6 +1048,37 @@ class SuggestionGenerator:
             logger.debug("Suggestion trigger skipped: %s", reason)
             return None
 
+        # Deck summary gating: if deck_summary needs update and deck is present, run deck summary request first.
+        try:
+            game_state = _safe_dict(state.get("game_state"))
+            inferred = _infer_scene_type(game_state)
+            with self._lock:
+                self._update_deck_summary_state_locked(scene_type=inferred, state=state)
+                needs_summary = self._deck_summary_needs_update and (self._deck_fingerprint is not None)
+                inflight = (
+                    self._deck_summary_future is not None
+                    and (not getattr(self._deck_summary_future, "done", lambda: True)())
+                )
+            if needs_summary and not inflight:
+                self.request_deck_summary(state)
+            if needs_summary:
+                # Do not generate normal suggestions while deck summary is pending/outdated.
+                return None
+        except Exception:
+            # Best-effort gating; if something fails, fall back to normal suggestion generation.
+            pass
+
+        # Keep reward-flow history lifecycle correct even if we later skip due to intent/rate-limit.
+        try:
+            game_state = _safe_dict(state.get("game_state"))
+            inferred = _infer_scene_type(game_state)
+            with self._lock:
+                self._reward_flow_history.reset_if_needed(scene_type=inferred, state=state)
+                self._update_deck_summary_state_locked(scene_type=inferred, state=state)
+        except Exception:
+            # Best-effort; history must never break suggestion generation.
+            pass
+
         # T6: Check monster intents in COMBAT scene
         intent_ok, intent_reason = _check_intent_valid(state)
         if not intent_ok:
@@ -750,6 +1132,136 @@ class SuggestionGenerator:
             self._current_future = fut
 
         return fut
+
+    def request_deck_summary(self, state: dict[str, Any]) -> Future[DeckSummaryResult] | None:
+        """Request a dedicated deck summary update for the given state.
+
+        This does NOT generate action_list suggestions; it only updates in-memory deck_summary.
+        Intended for:
+        - automatic gating when deck changes
+        - GUI manual button ("Summarize deck")
+        """
+        if not isinstance(state, dict):
+            return None
+        if state.get("in_game") is not True:
+            return None
+        game_state = _safe_dict(state.get("game_state"))
+        if not game_state:
+            return None
+        fp = _deck_fingerprint_from_state(state)
+        if fp is None:
+            return None
+
+        with self._lock:
+            # Avoid duplicate concurrent summary requests.
+            if self._deck_summary_future is not None and not getattr(
+                self._deck_summary_future, "done", lambda: True
+            )():
+                return self._deck_summary_future  # type: ignore[return-value]
+
+            self._generation_id += 1
+            gen_id = self._generation_id
+            self._last_submit_ts = time.time()
+
+        # Reset stream UI for a clean summarize run.
+        self._emit_stream(gen_id, "reset", "")
+
+        fut: Future[DeckSummaryResult] = self._executor.submit(
+            self._run_deck_summary_generation, gen_id, state
+        )
+        with self._lock:
+            self._deck_summary_future = fut  # type: ignore[assignment]
+        return fut
+
+    def _run_deck_summary_generation(
+        self, gen_id: int, state: dict[str, Any]
+    ) -> DeckSummaryResult:
+        with self._lock:
+            if gen_id != self._generation_id:
+                return DeckSummaryResult(
+                    deck_summary={},
+                    errors=["cancelled"],
+                    raw="",
+                )
+
+        plan_id = f"decksum_{uuid.uuid4().hex[:8]}"
+        tr = self.trace_recorder
+
+        raw_holder: dict[str, str] = {"raw": ""}
+        content_holder: dict[str, str] = {"content": ""}
+
+        def _on_raw_output(text: str) -> None:
+            if isinstance(text, str):
+                raw_holder["raw"] = text
+
+        def _on_content_output(text: str) -> None:
+            if isinstance(text, str):
+                content_holder["content"] = text
+
+        try:
+            with self._lock:
+                runtime: dict[str, Any] = {
+                    "deck_summary": self._deck_summary_to_text(self._deck_summary),
+                }
+                if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
+                    runtime["deck_change_notes"] = self._deck_change_notes.strip()
+
+            prompt = self.prompt_engine.render(
+                scene_type="DECK_SUMMARY",
+                state=state,
+                knowledge={},
+                runtime=runtime,
+            )
+
+            if tr is not None:
+                tr.record_prompt_rendered(prompt=prompt, scene="DECK_SUMMARY", plan_id=plan_id)
+
+            llm_client = self._select_llm_client_for_scene("DECK_SUMMARY")
+            llm_started = time.time()
+
+            _ = llm_client.generate_suggestion(
+                prompt,
+                stream_handler=lambda kind, text: self._emit_stream(gen_id, kind, text),
+                raw_output_handler=_on_raw_output,
+                content_output_handler=_on_content_output,
+            )
+
+            duration_ms = int((time.time() - llm_started) * 1000)
+            if tr is not None:
+                cfg = getattr(llm_client, "config", None)
+                provider = getattr(cfg, "provider", None) if cfg is not None else None
+                model = getattr(cfg, "model", None) if cfg is not None else None
+                base_url = getattr(cfg, "base_url", None) if cfg is not None else None
+                tr.record_llm_output(
+                    raw_text=raw_holder.get("raw", ""),
+                    scene="DECK_SUMMARY",
+                    plan_id=plan_id,
+                    provider=str(provider) if provider is not None else None,
+                    model=str(model) if model is not None else None,
+                    base_url=str(base_url) if base_url is not None else None,
+                    duration_ms=duration_ms,
+                )
+        except Exception as e:
+            return DeckSummaryResult(deck_summary={}, errors=[str(e)], raw=raw_holder.get("raw", ""))
+
+        with self._lock:
+            if gen_id != self._generation_id:
+                return DeckSummaryResult(deck_summary={}, errors=["cancelled"], raw=raw_holder.get("raw", ""))
+
+        # Prefer content output for parsing, fallback to raw.
+        parsed = _parse_deck_summary_only_strict_json(content_holder.get("content", ""))
+        if parsed.errors:
+            parsed2 = _parse_deck_summary_only_strict_json(raw_holder.get("raw", ""))
+            if (not parsed2.errors) or (len(parsed2.errors) < len(parsed.errors)):
+                parsed = parsed2
+
+        if not parsed.errors and isinstance(parsed.deck_summary, dict) and parsed.deck_summary:
+            with self._lock:
+                if gen_id == self._generation_id:
+                    self._deck_summary = parsed.deck_summary
+                    self._deck_summary_needs_update = False
+                    self._deck_change_notes = ""
+        return parsed
 
     def _run_generation(
         self, gen_id: int, scene_type: str, state: dict[str, Any]
@@ -841,12 +1353,24 @@ class SuggestionGenerator:
                     )
 
             runtime: dict[str, Any] = {}
-            if scene_type == "COMBAT":
-                with self._lock:
+            with self._lock:
+                # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
+                self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+
+                # Deck summary tracking (all scenes).
+                self._update_deck_summary_state_locked(scene_type=scene_type, state=state)
+
+                if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    runtime = {
-                        "history_commands": self._combat_turn_history.to_list(),
-                    }
+                    runtime["history_commands"] = self._combat_turn_history.to_list()
+
+                if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
+                    runtime["reward_history"] = self._reward_flow_history.to_list()
+
+                runtime["deck_summary"] = self._deck_summary_to_text(self._deck_summary)
+                runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
+                if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
+                    runtime["deck_change_notes"] = self._deck_change_notes.strip()
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -950,6 +1474,7 @@ class SuggestionGenerator:
                     action_list=parsed.action_list,
                     reason=fallback_reason,
                     errors=parsed.errors,
+                    memory=parsed.memory,
                 )
 
         # Validate action objects against available_commands (case-insensitive) and per-type schema.
@@ -977,12 +1502,14 @@ class SuggestionGenerator:
                 action_list=[],
                 reason=parsed.reason,
                 errors=(parsed.errors + validation_errors),
+                memory=parsed.memory,
             )
         else:
             parsed = SuggestionResultV03(
                 action_list=normalized_actions,
                 reason=parsed.reason,
                 errors=parsed.errors,
+                memory=parsed.memory,
             )
 
         if tr is not None:
@@ -994,8 +1521,41 @@ class SuggestionGenerator:
                     "action_list": list(parsed.action_list),
                     "reason": parsed.reason,
                     "errors": list(parsed.errors),
+                    "memory": dict(parsed.memory) if isinstance(parsed.memory, dict) else None,
                 },
             )
+
+        # Write back deck_summary memory if requested and provided.
+        if isinstance(parsed.memory, dict) and (not parsed.errors):
+            ds = parsed.memory.get("deck_summary")
+            # Accept the new strict shape (object) if present.
+            if isinstance(ds, dict):
+                # Manual validation (do NOT call the string-based parser here).
+                summary = ds.get("summary")
+                key_cards = ds.get("key_cards")
+                ok = isinstance(summary, str) and summary.strip() and isinstance(key_cards, list)
+                if ok:
+                    cleaned_cards = [
+                        str(x).strip()
+                        for x in key_cards
+                        if isinstance(x, str) and str(x).strip()
+                    ][:5]
+                    with self._lock:
+                        if gen_id == self._generation_id and self._deck_summary_needs_update:
+                            self._deck_summary = {
+                                "summary": summary.strip(),
+                                "key_cards": cleaned_cards,
+                            }
+                            self._deck_summary_needs_update = False
+                            self._deck_change_notes = ""
+
+            # Backward compatibility: older models may still emit a string.
+            if isinstance(ds, str) and ds.strip():
+                with self._lock:
+                    if gen_id == self._generation_id and self._deck_summary_needs_update:
+                        self._deck_summary = {"summary": ds.strip(), "key_cards": []}
+                        self._deck_summary_needs_update = False
+                        self._deck_change_notes = ""
 
         # Record COMBAT-only per-turn suggestion history (same turn).
         if scene_type == "COMBAT" and parsed.action_list and (not parsed.errors):
@@ -1009,6 +1569,22 @@ class SuggestionGenerator:
                         _action_obj_to_display(first), parsed.reason, state
                     )
 
+        # Record reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
+        if (
+            scene_type in ("COMBAT_REWARD", "CARD_REWARD")
+            and parsed.action_list
+            and (not parsed.errors)
+        ):
+            with self._lock:
+                if gen_id == self._generation_id:
+                    self._reward_flow_history.reset_if_needed(
+                        scene_type=scene_type, state=state
+                    )
+                    first = parsed.action_list[0]
+                    self._reward_flow_history.append_suggestion(
+                        _action_obj_to_display(first), parsed.reason
+                    )
+
         logger.info(
             "LLM suggestion result (scene_type=%s, gen_id=%s): action_list_len=%d errors=%d",
             scene_type,
@@ -1018,6 +1594,33 @@ class SuggestionGenerator:
         )
 
         return parsed
+
+    def _update_deck_summary_state_locked(self, *, scene_type: str, state: dict[str, Any]) -> None:
+        """Update deck summary state from a new observed state (lock must be held)."""
+        # Only meaningful when we can see a deck.
+        fp = _deck_fingerprint_from_state(state)
+        if fp is None:
+            return
+
+        # If no summary exists (startup), we need one.
+        if not (
+            isinstance(self._deck_summary, dict)
+            and isinstance(self._deck_summary.get("summary"), str)
+            and str(self._deck_summary.get("summary")).strip()
+        ):
+            self._deck_summary_needs_update = True
+
+        if self._deck_fingerprint is None:
+            self._deck_fingerprint = fp
+            if self._deck_summary_needs_update and not self._deck_change_notes:
+                self._deck_change_notes = _format_deck_change_notes(None, fp)
+            return
+
+        if fp != self._deck_fingerprint:
+            self._deck_change_notes = _format_deck_change_notes(self._deck_fingerprint, fp)
+            self._deck_summary_needs_update = True
+            # Update to latest fingerprint so subsequent diffs are incremental.
+            self._deck_fingerprint = fp
 
 
 __all__ = ["SuggestionGenerator"]

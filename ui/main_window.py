@@ -92,6 +92,7 @@ class MainWindow(tk.Tk):
             self.llm_panel,
             on_use=self._on_use_suggestion_clicked,
             on_refresh=self._on_refresh_suggestion_clicked,
+            on_summarize_deck=self._on_summarize_deck_clicked,
             on_auto_run_toggle=self._on_auto_run_toggled,
             on_configure=self._on_configure_llm_clicked,
         )
@@ -102,6 +103,7 @@ class MainWindow(tk.Tk):
         self._current_state: dict[str, Any] | None = None
         # v0.3: SuggestionGenerator returns a structured result with action_list/reason/errors.
         self._suggestion_future: Future[Any] | None = None
+        self._deck_summary_future: Future[Any] | None = None
         self._last_suggested_action: str = ""
         # v0.3 (breaking): keep the structured actions for manual Use + auto-run.
         self._last_suggested_actions: list[dict[str, Any]] = []
@@ -109,7 +111,7 @@ class MainWindow(tk.Tk):
 
         # Auto-run state machine (GUI-only, runs on Tk main thread)
         self._auto_run_enabled: bool = False
-        self._auto_run_phase: str = "idle"  # idle|waiting_suggestion|waiting_next_state
+        self._auto_run_phase: str = "idle"  # idle|waiting_suggestion|waiting_deck_summary|waiting_next_state
         self._auto_run_waiting_since: float | None = None
         self._auto_run_timeout_seconds: float = 60.0
         self._state_seq: int = 0
@@ -117,6 +119,9 @@ class MainWindow(tk.Tk):
         # We intentionally do NOT implement program-side stop rules; the LLM decides list length.
         # Safety guards are handled by ready/in_game/scene gating.
         self._auto_run_pending_commands: list[dict[str, Any]] = []
+        # Deck summary retry (auto-run only): on DECK_SUMMARY error, optionally send STATE then retry once.
+        self._auto_run_deck_summary_retry_pending: bool = False
+        self._auto_run_deck_summary_retry_used: bool = False
 
         # Manual multi-step execution (user clicked "Use Suggestion").
         # This mirrors auto-run's "one action per state" behavior, but is only active
@@ -225,6 +230,16 @@ class MainWindow(tk.Tk):
                 can_use=bool(self._last_suggested_action),
             )
 
+        # Update Deck Summary tab (best-effort, always on Tk main thread).
+        try:
+            if self._suggestion_generator is not None:
+                ds = self._suggestion_generator.get_deck_summary()
+                self.state_view.set_deck_summary(ds)
+            else:
+                self.state_view.set_deck_summary(None)
+        except Exception:
+            pass
+
         # Manual multi-step execution progression hooks.
         self._manual_run_on_state_update(state)
 
@@ -246,6 +261,8 @@ class MainWindow(tk.Tk):
             self._auto_run_phase = "idle"
             self._auto_run_waiting_since = None
             self._auto_run_pending_commands = []
+            self._auto_run_deck_summary_retry_pending = False
+            self._auto_run_deck_summary_retry_used = False
             self._llm_panel.set_status(
                 status_text="Auto-run: ON",
                 status_kind="ok",
@@ -258,6 +275,8 @@ class MainWindow(tk.Tk):
             self._auto_run_phase = "idle"
             self._auto_run_waiting_since = None
             self._auto_run_pending_commands = []
+            self._auto_run_deck_summary_retry_pending = False
+            self._auto_run_deck_summary_retry_used = False
             # Restore normal panel status based on current state (without synthesizing a new state).
             if self._current_state is None:
                 self._llm_panel.set_status(
@@ -284,6 +303,8 @@ class MainWindow(tk.Tk):
         self._auto_run_phase = "idle"
         self._auto_run_waiting_since = None
         self._auto_run_pending_commands = []
+        self._auto_run_deck_summary_retry_pending = False
+        self._auto_run_deck_summary_retry_used = False
 
         # Best-effort cancel any in-flight generation.
         try:
@@ -409,6 +430,10 @@ class MainWindow(tk.Tk):
             self._stop_auto_run("in_game is false (left game)")
             return
 
+        # If we are waiting for deck summary, do not start normal suggestions.
+        if self._auto_run_phase == "waiting_deck_summary":
+            return
+
         # If we were waiting for next state, a new state means the previous command returned.
         # If we still have pending commands (COMBAT action_list), continue executing them
         # one-by-one, but only when ready_for_command is true.
@@ -441,13 +466,53 @@ class MainWindow(tk.Tk):
             self._stop_auto_run("LLM not configured (cannot auto-run)")
             return
 
+        # If we previously sent STATE due to a deck summary error, retry DECK_SUMMARY once on the next ready state.
+        if self._auto_run_deck_summary_retry_pending:
+            started = self._auto_run_start_deck_summary()
+            if started:
+                self._auto_run_deck_summary_retry_pending = False
+                return
+            # If we can't start deck summary now, keep waiting for another state.
+            return
+
         # Request a suggestion for the current state.
         self._auto_run_phase = "waiting_suggestion"
         self._on_refresh_suggestion_clicked()
 
         # If no future was created (trigger skipped), go back to idle and wait for next state.
-        if self._suggestion_future is None:
+        if self._suggestion_future is None and self._auto_run_phase == "waiting_suggestion":
             self._auto_run_phase = "idle"
+
+    def _auto_run_start_deck_summary(self) -> bool:
+        """Start (or attach to) a deck-summary request and transition auto-run into waiting_deck_summary."""
+        if not self._auto_run_enabled:
+            return False
+        if self._suggestion_generator is None:
+            return False
+        if self._current_state is None:
+            return False
+        # If a deck summary request is already in-flight, just wait on it.
+        if self._deck_summary_future is not None and not getattr(
+            self._deck_summary_future, "done", lambda: True
+        )():
+            self._auto_run_phase = "waiting_deck_summary"
+            return True
+        try:
+            fut = self._suggestion_generator.request_deck_summary(self._current_state)
+        except Exception:
+            fut = None
+        if fut is None:
+            return False
+        self._deck_summary_future = fut
+        self._auto_run_phase = "waiting_deck_summary"
+        self._llm_panel.set_status(
+            status_text="Deck summary: generating...",
+            status_kind="loading",
+            can_refresh=False,
+            can_use=False,
+            reason="",
+        )
+        return True
 
     def _is_combat_state(self, state: dict[str, Any]) -> bool:
         """Best-effort COMBAT scene detection (matches SuggestionGenerator's NONE->COMBAT rule)."""
@@ -675,18 +740,39 @@ class MainWindow(tk.Tk):
                     except Exception:
                         pass
 
+                # Auto-run: if request_suggestion returned None because intent validation failed,
+                # do NOT start deck summary; wait for the STATE retry + next state instead.
+                if self._auto_run_enabled and self._auto_run_phase == "waiting_suggestion" and is_intent_fail:
+                    self._llm_panel.set_status(
+                        status_text="Auto-run: waiting for fresh state...",
+                        status_kind="loading",
+                        can_refresh=False,
+                        can_use=False,
+                        reason="Intent validation failed (debug/invalid). Retrying STATE...",
+                    )
+                    return
+
+                # Auto-run special case: deck_summary gating returns None (no future).
+                # Only attempt this if we are NOT in the intent-fail retry path.
+                if (
+                    self._auto_run_enabled
+                    and self._auto_run_phase == "waiting_suggestion"
+                    and (not is_intent_fail)
+                    and self._auto_run_start_deck_summary()
+                ):
+                    return
+
                 status_kind = "idle"
                 status_text = "LLM: skipped"
                 can_refresh = True
                 reason = "Trigger conditions not met."
 
                 if is_intent_fail:
-                    status_text = "Auto-run: stopped"
+                    # Manual mode: show as an error and disable refresh (we already sent STATE).
+                    status_text = "LLM: waiting for fresh state..."
                     status_kind = "error"
                     can_refresh = False
-                    reason = (
-                        "Intent validation failed (debug/invalid). Retrying STATE..."
-                    )
+                    reason = "Intent validation failed (debug/invalid). Retrying STATE..."
 
                 self._llm_panel.set_status(
                     status_text=status_text,
@@ -706,6 +792,106 @@ class MainWindow(tk.Tk):
 
     def poll_suggestion_future(self) -> None:
         """Check if suggestion future is done and update UI (called periodically)."""
+        # Dedicated deck summary requests (manual button).
+        if self._deck_summary_future is not None:
+            if getattr(self._deck_summary_future, "done", lambda: False)():
+                try:
+                    result = self._deck_summary_future.result(timeout=0)
+                    ds = getattr(result, "deck_summary", "")
+                    errors = getattr(result, "errors", None)
+                    if errors:
+                        handled_by_autorun = False
+                        # Auto-run: try STATE refresh + retry once, instead of getting stuck.
+                        if self._auto_run_enabled and self._auto_run_phase == "waiting_deck_summary":
+                            if not self._auto_run_deck_summary_retry_used:
+                                self._auto_run_deck_summary_retry_used = True
+                                sent_state = False
+                                try:
+                                    if (
+                                        self._current_state is not None
+                                        and self._current_state.get("ready_for_command") is True
+                                    ):
+                                        available = self._current_state.get("available_commands")
+                                        allowed = (
+                                            [x.lower().strip() for x in available if isinstance(x, str)]
+                                            if isinstance(available, list)
+                                            else []
+                                        )
+                                        if "state" in allowed:
+                                            self.command_input.send_command_text("STATE")
+                                            sent_state = True
+                                except Exception:
+                                    sent_state = False
+
+                                if sent_state:
+                                    self._auto_run_deck_summary_retry_pending = True
+                                    self._auto_run_phase = "waiting_next_state"
+                                    self._auto_run_waiting_since = time.time()
+                                    self._llm_panel.set_status(
+                                        status_text="Auto-run: waiting for next state...",
+                                        status_kind="loading",
+                                        can_refresh=False,
+                                        can_use=False,
+                                        action="STATE",
+                                        reason="Deck summary failed; sent STATE to refresh deck then retrying...",
+                                    )
+                                    handled_by_autorun = True
+
+                            # If we can't retry (or already retried), stop auto-run and surface errors.
+                            if not handled_by_autorun:
+                                try:
+                                    err_lines = "\n".join([f"- {e}" for e in errors if e])
+                                except Exception:
+                                    err_lines = ""
+                                self._stop_auto_run(
+                                    "Deck summary failed and retry was not possible.\n"
+                                    + (err_lines or "")
+                                )
+                                handled_by_autorun = True
+
+                        if handled_by_autorun:
+                            # Auto-run handled the error path (STATE retry or stop). Do not show generic error UI here.
+                            pass
+                        else:
+                            reason = "DECK_SUMMARY_ERROR:\n" + "\n".join(
+                                [f"- {e}" for e in errors if e]
+                            )
+                            self.update_llm_suggestion("", reason, can_use=False, action_list_lines=[])
+                            self._llm_panel.set_status(
+                                status_text="Deck summary: error",
+                                status_kind="error",
+                                can_refresh=self._suggestion_generator is not None
+                                and self._current_state is not None,
+                                can_use=False,
+                            )
+                            try:
+                                self.state_view.set_deck_summary(None)
+                            except Exception:
+                                pass
+                    else:
+                        rendered_ds = self._format_deck_summary_for_display(ds)
+                        reason = ("Deck summary updated:\n\n" + rendered_ds).strip()
+                        self.update_llm_suggestion("", reason, can_use=False, action_list_lines=[])
+                        self._llm_panel.set_status(
+                            status_text="Deck summary: updated",
+                            status_kind="ok",
+                            can_refresh=self._suggestion_generator is not None
+                            and self._current_state is not None,
+                            can_use=False,
+                        )
+                        try:
+                            self.state_view.set_deck_summary(rendered_ds)
+                        except Exception:
+                            pass
+                        # Auto-run: after deck summary is updated, immediately resume normal suggestion generation.
+                        if self._auto_run_enabled and self._auto_run_phase == "waiting_deck_summary":
+                            self._auto_run_phase = "idle"
+                            self._auto_run_on_state_update(self._current_state)
+                except Exception as e:
+                    self.update_llm_suggestion("", f"Deck summary error: {e}", can_use=False, action_list_lines=[])
+                finally:
+                    self._deck_summary_future = None
+
         if self._suggestion_future is not None:
             if getattr(self._suggestion_future, "done", lambda: False)():
                 try:
@@ -876,6 +1062,27 @@ class MainWindow(tk.Tk):
             action_list_lines=action_list_lines,
         )
 
+    @staticmethod
+    def _format_deck_summary_for_display(deck_summary: Any) -> str:
+        """Best-effort formatting for deck_summary object (for UI display)."""
+        if isinstance(deck_summary, dict):
+            summary = deck_summary.get("summary")
+            key_cards = deck_summary.get("key_cards")
+            if isinstance(summary, str) and summary.strip():
+                lines = [summary.strip()]
+                if isinstance(key_cards, list):
+                    cards = [
+                        str(x).strip()
+                        for x in key_cards
+                        if isinstance(x, str) and str(x).strip()
+                    ]
+                    if cards:
+                        lines.append("")
+                        lines.append("key_cards: " + ", ".join(cards[:5]))
+                return "\n".join(lines).strip() + "\n"
+        # Fallback.
+        return (str(deck_summary) if deck_summary is not None else "").strip() + "\n"
+
     def _on_use_suggestion_clicked(self) -> None:
         """Send the last suggested action via protocol transport."""
         if self._current_state is None:
@@ -910,6 +1117,61 @@ class MainWindow(tk.Tk):
                 )
         except Exception:
             logger.exception("Failed to send suggested action")
+
+    def _on_summarize_deck_clicked(self) -> None:
+        """Trigger a dedicated deck_summary request (no action execution)."""
+        if self._suggestion_generator is None:
+            self._llm_panel.set_status(
+                status_text="Deck summary: not configured",
+                status_kind="disabled",
+                can_refresh=False,
+                can_use=False,
+            )
+            return
+        if self._current_state is None:
+            self._llm_panel.set_status(
+                status_text="Deck summary: waiting for state",
+                status_kind="idle",
+                can_refresh=False,
+                can_use=False,
+            )
+            return
+
+        # Render DECK_SUMMARY prompt synchronously for display (best-effort).
+        try:
+            prompt = self._suggestion_generator.render_deck_summary_prompt(self._current_state)
+            if prompt is not None:
+                self.state_view.set_prompt(prompt)
+        except Exception:
+            pass
+
+        try:
+            fut = self._suggestion_generator.request_deck_summary(self._current_state)
+            if fut is None:
+                self._llm_panel.set_status(
+                    status_text="Deck summary: unavailable",
+                    status_kind="idle",
+                    can_refresh=True,
+                    can_use=False,
+                    reason="No deck found in current state.",
+                )
+                return
+            self._deck_summary_future = fut
+            self._llm_panel.set_status(
+                status_text="Deck summary: generating...",
+                status_kind="loading",
+                can_refresh=False,
+                can_use=False,
+                reason="",
+            )
+        except Exception as e:
+            self._llm_panel.set_status(
+                status_text="Deck summary: error",
+                status_kind="error",
+                can_refresh=True,
+                can_use=False,
+                reason=str(e),
+            )
 
     def _on_configure_llm_clicked(self) -> None:
         cb = self._llm_configure_callback

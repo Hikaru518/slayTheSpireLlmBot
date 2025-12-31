@@ -51,6 +51,7 @@ class LLMPanel(ttk.Frame):
         *,
         on_use: Callable[[], None] | None = None,
         on_refresh: Callable[[], None] | None = None,
+        on_summarize_deck: Callable[[], None] | None = None,
         on_auto_run_toggle: Callable[[bool], None] | None = None,
         on_configure: Callable[[], None] | None = None,
     ) -> None:
@@ -58,6 +59,7 @@ class LLMPanel(ttk.Frame):
 
         self._on_use = on_use
         self._on_refresh = on_refresh
+        self._on_summarize_deck = on_summarize_deck
         self._on_auto_run_toggle = on_auto_run_toggle
         self._on_configure = on_configure
 
@@ -195,6 +197,9 @@ class LLMPanel(ttk.Frame):
         self._refresh_btn = ttk.Button(
             btn_row, text="Refresh Suggestion (r)", command=self._refresh
         )
+        self._summarize_deck_btn = ttk.Button(
+            btn_row, text="Summarize deck", command=self._summarize_deck
+        )
         self._cfg_btn = ttk.Button(
             btn_row, text="Configure LLM", command=self._configure
         )
@@ -202,7 +207,8 @@ class LLMPanel(ttk.Frame):
         self._auto_run_btn.grid(row=0, column=0, sticky="w")
         self._use_btn.grid(row=0, column=1, sticky="w", padx=(12, 0))
         self._refresh_btn.grid(row=0, column=2, sticky="w", padx=(8, 0))
-        self._cfg_btn.grid(row=0, column=3, sticky="e")
+        self._summarize_deck_btn.grid(row=0, column=3, sticky="w", padx=(8, 0))
+        self._cfg_btn.grid(row=0, column=4, sticky="e")
 
         self.apply_state(LLMPanelState())
 
@@ -444,6 +450,12 @@ class LLMPanel(ttk.Frame):
             return
         if self._on_configure is not None:
             self._on_configure()
+
+    def _summarize_deck(self) -> None:
+        if self._summarize_deck_btn.cget("state") == "disabled":
+            return
+        if self._on_summarize_deck is not None:
+            self._on_summarize_deck()
 
 
 __all__ = ["LLMPanel", "LLMPanelState"]

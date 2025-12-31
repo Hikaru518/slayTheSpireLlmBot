@@ -394,6 +394,7 @@ class PromptEngine:
             "SHOP_SCREEN": self._render_shop_screen,
             "CARD_REWARD": self._render_card_reward,
             "COMBAT_REWARD": self._render_combat_reward,
+            "DECK_SUMMARY": self._render_deck_summary,
             "EVENT": self._render_event,
             "CHEST": self._render_chest,
             "SHOP_ROOM": self._render_shop_room,
@@ -417,6 +418,8 @@ class PromptEngine:
         self._shared_static_template: str | None = None
         self._combat_static_template: str | None = None
         self._combat_history_template: str | None = None
+        self._combat_reward_history_template: str | None = None
+        self._deck_summary_static_template: str | None = None
         try:
             self._shared_static_template = self._template_loader.load_expanded(
                 "shared/static_instructions.md"
@@ -435,6 +438,18 @@ class PromptEngine:
             ).strip()
         except Exception:
             self._combat_history_template = None
+        try:
+            self._combat_reward_history_template = self._template_loader.load_expanded(
+                "combat_reward/history_suggestions.md"
+            ).strip()
+        except Exception:
+            self._combat_reward_history_template = None
+        try:
+            self._deck_summary_static_template = self._template_loader.load_expanded(
+                "deck_summary/static_instructions.md"
+            ).strip()
+        except Exception:
+            self._deck_summary_static_template = None
 
         # Hard prompt token limit guardrail (approximate; overestimates).
         self._prompt_max_tokens = (
@@ -595,6 +610,17 @@ class PromptEngine:
             tpl, vars={"history_commands_json": _as_json(history)}
         ).strip()
 
+    def _render_reward_history_block(self, history: list[Any]) -> str:
+        tpl = (
+            self._combat_reward_history_template
+            if isinstance(self._combat_reward_history_template, str)
+            and self._combat_reward_history_template.strip()
+            else "reward_history (reward flow; latest LLM suggestions; json list):\n{{var:reward_history_json}}\n"
+        )
+        return self._template_loader.render_text(
+            tpl, vars={"reward_history_json": _as_json(history)}
+        ).strip()
+
     def _render_common_state_info(self, state: dict[str, Any]) -> str:
         """Extract and format common state information (player, relics, potions, etc.)."""
         state = _safe_dict(state)
@@ -641,6 +667,8 @@ class PromptEngine:
         knowledge: dict[str, Any],
         extra_state_lines: list[str] | None = None,
         *,
+        runtime: dict[str, Any] | None = None,
+        include_raw_state_json: bool = True,
         static_instructions_override: str | None = None,
         include_knowledge_block: bool = True,
     ) -> str:
@@ -655,22 +683,56 @@ class PromptEngine:
         state = _safe_dict(state)
         game_state = _safe_dict(state.get("game_state"))
 
-        extra = extra_state_lines or []
+        # Inject optional memory blocks (deck_summary) into dynamic context for ALL scenes.
+        injected_extra: list[str] = []
+        if isinstance(runtime, dict):
+            deck_summary = runtime.get("deck_summary")
+            if isinstance(deck_summary, str) and deck_summary.strip():
+                injected_extra.append("deck_summary (memory):")
+                injected_extra.append(deck_summary.strip())
+            elif isinstance(deck_summary, dict) and deck_summary:
+                # Allow callers to pass a structured deck_summary object; render it compactly.
+                summary = deck_summary.get("summary")
+                key_cards = deck_summary.get("key_cards")
+                if isinstance(summary, str) and summary.strip():
+                    injected_extra.append("deck_summary (memory):")
+                    injected_extra.append(summary.strip())
+                    if isinstance(key_cards, list):
+                        cards = [
+                            str(x).strip()
+                            for x in key_cards
+                            if isinstance(x, str) and str(x).strip()
+                        ]
+                        if cards:
+                            injected_extra.append("")
+                            injected_extra.append("key_cards: " + ", ".join(cards[:5]))
 
-        # Full raw state JSON (pretty).
-        try:
-            pretty = json.dumps(
-                state, indent=2, sort_keys=True, ensure_ascii=False
-            ).strip()
-        except Exception:
-            pretty = _as_json(state).strip()
+        extra = []
+        if injected_extra:
+            extra.extend(injected_extra)
+            if extra_state_lines:
+                extra.append("")
+        if extra_state_lines:
+            extra.extend(extra_state_lines)
 
-        if extra:
-            state_block = "\n".join(
-                [*extra, "", "state_json (raw, pretty):", pretty]
-            ).strip()
+        if include_raw_state_json:
+            # Full raw state JSON (pretty).
+            try:
+                pretty = json.dumps(
+                    state, indent=2, sort_keys=True, ensure_ascii=False
+                ).strip()
+            except Exception:
+                pretty = _as_json(state).strip()
+
+            if extra:
+                state_block = "\n".join(
+                    [*extra, "", "state_json (raw, pretty):", pretty]
+                ).strip()
+            else:
+                state_block = "\n".join(["state_json (raw, pretty):", pretty]).strip()
         else:
-            state_block = "\n".join(["state_json (raw, pretty):", pretty]).strip()
+            # For special prompts (e.g. DECK_SUMMARY), omit full raw state to save tokens.
+            state_block = "\n".join(extra).strip() if extra else "state: (omitted)"
 
         # Knowledge block
         knowledge_block = (
@@ -722,12 +784,13 @@ class PromptEngine:
             state,
             knowledge={},
             extra_state_lines=extra_lines,
+            runtime=runtime,
             static_instructions_override=self._get_combat_static_instructions(),
             include_knowledge_block=False,
         )
 
     def _render_map(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for MAP scene."""
         game_state = _safe_dict(state.get("game_state"))
@@ -754,10 +817,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_shop_screen(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for SHOP_SCREEN scene."""
         scene_instructions = "\n".join(
@@ -777,10 +840,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_card_reward(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for CARD_REWARD scene."""
         game_state = _safe_dict(state.get("game_state"))
@@ -809,10 +872,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_combat_reward(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for COMBAT_REWARD scene."""
         scene_instructions = "\n".join(
@@ -823,6 +886,13 @@ class PromptEngine:
         )
 
         extra_lines: list[str] = []
+        history: list[Any] = []
+        if isinstance(runtime, dict):
+            maybe = runtime.get("reward_history")
+            if isinstance(maybe, list):
+                history = maybe
+        extra_lines.append(self._render_reward_history_block(history))
+
         game_state = _safe_dict(state.get("game_state"))
         choice_list = _safe_list(game_state.get("choice_list"))
         if choice_list:
@@ -831,10 +901,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_event(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for EVENT scene."""
         scene_instructions = "\n".join(
@@ -854,10 +924,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_chest(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for CHEST scene."""
         scene_instructions = "\n".join(
@@ -877,10 +947,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_shop_room(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for SHOP_ROOM scene."""
         scene_instructions = "\n".join(
@@ -900,10 +970,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_rest(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for REST (campfire) scene."""
         scene_instructions = "\n".join(
@@ -923,10 +993,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_boss_reward(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for BOSS_REWARD scene."""
         scene_instructions = "\n".join(
@@ -946,10 +1016,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_grid(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for GRID scene."""
         scene_instructions = "\n".join(
@@ -969,10 +1039,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_hand_select(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for HAND_SELECT scene."""
         scene_instructions = "\n".join(
@@ -992,10 +1062,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_game_over(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for GAME_OVER scene."""
         scene_instructions = "\n".join(
@@ -1015,10 +1085,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_complete(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for COMPLETE scene."""
         scene_instructions = "\n".join(
@@ -1038,10 +1108,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_none(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for NONE scene."""
         scene_instructions = "\n".join(
@@ -1061,10 +1131,10 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
 
     def _render_generic(
-        self, state: dict[str, Any], knowledge: dict[str, Any], _runtime: dict[str, Any]
+        self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
     ) -> str:
         """Render prompt for unknown/unsupported scene types (fallback)."""
         scene_instructions = "\n".join(
@@ -1084,7 +1154,80 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines)
+        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+
+    def _render_deck_summary(
+        self, state: dict[str, Any], _knowledge: dict[str, Any], runtime: dict[str, Any]
+    ) -> str:
+        """Render prompt for DECK_SUMMARY (dedicated deck memory update)."""
+        game_state = _safe_dict(state.get("game_state"))
+        deck = _safe_list(game_state.get("deck"))
+
+        existing = ""
+        notes = ""
+        if isinstance(runtime, dict):
+            ds = runtime.get("deck_summary")
+            if isinstance(ds, str) and ds.strip():
+                existing = ds.strip()
+            dn = runtime.get("deck_change_notes")
+            if isinstance(dn, str) and dn.strip():
+                notes = dn.strip()
+
+        scene_instructions = "\n".join(
+            [
+                "Scene: DECK_SUMMARY",
+                "Goal: write/update memory.deck_summary for the current deck.",
+            ]
+        )
+
+        extra_lines: list[str] = []
+        if notes:
+            extra_lines.append("deck_change_notes:")
+            extra_lines.append(notes)
+            extra_lines.append("")
+        if existing:
+            extra_lines.append("existing_deck_summary (memory):")
+            extra_lines.append(existing)
+            extra_lines.append("")
+
+        extra_lines.append("deck_cards_by_name (counts):")
+        extra_lines.append(_as_json(_count_cards_by_name(deck)))
+        # Include a small raw preview for edge cases (but keep it bounded).
+        if deck:
+            extra_lines.append("")
+            extra_lines.append("deck_cards_preview (raw json, truncated):")
+            extra_lines.append(_as_json(deck)[:4000])
+
+        static = (
+            self._deck_summary_static_template
+            if isinstance(self._deck_summary_static_template, str)
+            and self._deck_summary_static_template.strip()
+            else "\n".join(
+                [
+                    "=== STATIC INSTRUCTIONS (DECK SUMMARY) ===",
+                    'Return ONLY JSON: {"memory":{"deck_summary":{"summary":"...","key_cards":["..."]}}}',
+                    "No other keys.",
+                    "",
+                    self._gameplay_knowledge_block,
+                ]
+            )
+        )
+        # Allow DECK_SUMMARY template to include the full gameplay knowledge block.
+        if isinstance(static, str) and "{{var:gameplay_knowledge_block}}" in static:
+            static = self._template_loader.render_text(
+                static, vars={"gameplay_knowledge_block": self._gameplay_knowledge_block}
+            ).strip()
+
+        return self._build_prompt(
+            scene_instructions,
+            state,
+            knowledge={},
+            extra_state_lines=extra_lines,
+            runtime=runtime,
+            include_raw_state_json=False,
+            static_instructions_override=static,
+            include_knowledge_block=False,
+        )
 
 
 __all__ = ["PromptEngine"]

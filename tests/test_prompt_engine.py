@@ -65,6 +65,60 @@ class TestPromptEngine:
             in prompt
         )
 
+    def test_combat_reward_includes_reward_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="COMBAT_REWARD",
+            state={},
+            knowledge={},
+            runtime={
+                "reward_history": [
+                    {"action": "CHOOSE card", "reason": "pick a card reward"}
+                ]
+            },
+        )
+        assert "reward_history" in prompt
+        assert '[{"action":"CHOOSE card","reason":"pick a card reward"}]' in prompt
+
+    def test_card_reward_does_not_include_reward_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="CARD_REWARD",
+            state={},
+            knowledge={},
+            runtime={
+                "reward_history": [
+                    {"action": "CHOOSE 0", "reason": "would be shown only in COMBAT_REWARD"}
+                ]
+            },
+        )
+        assert "reward_history (reward flow" not in prompt
+
+    def test_deck_summary_is_injected_into_prompt(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="MAP",
+            state={},
+            knowledge={},
+            runtime={"deck_summary": "We are a strength scaling deck."},
+        )
+        assert "deck_summary (memory):" in prompt
+        assert "strength scaling deck" in prompt.lower()
+
+    def test_deck_summary_scene_renders_dedicated_prompt(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="DECK_SUMMARY",
+            state={"game_state": {"deck": [{"name": "Strike", "upgrades": 0, "id": "Strike_R"}]}},
+            knowledge={},
+            runtime={"deck_summary": "", "deck_change_notes": "deck_change_notes: initial"},
+        )
+        assert "Scene: DECK_SUMMARY" in prompt
+        assert "=== STATIC INSTRUCTIONS (DECK SUMMARY) ===" in prompt
+        assert "deck_cards_by_name" in prompt
+        # Should enforce the dedicated output shape.
+        assert '{"memory":{"deck_summary":{"summary"' in prompt.replace(" ", "")
+
     def test_raw_state_mode_includes_full_state_json(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -323,9 +323,46 @@ class StateView(ttk.Frame):
 
         self.notebook.add(self._prompt_tab, text="LLM Prompt")
 
+        # Deck Summary tab (v0.4): show current in-memory deck_summary
+        self._deck_summary_tab = ttk.Frame(self.notebook)
+        self._deck_summary_tab.columnconfigure(0, weight=1)
+        self._deck_summary_tab.rowconfigure(0, weight=1)
+
+        self._deck_summary_text = tk.Text(
+            self._deck_summary_tab,
+            wrap="word",
+            height=20,
+            undo=False,
+            font=("Consolas", 10) if sys.platform == "win32" else ("Monaco", 10),
+        )
+        self._deck_summary_text.grid(row=0, column=0, sticky="nsew")
+
+        self._deck_summary_scroll_y = ttk.Scrollbar(
+            self._deck_summary_tab,
+            orient="vertical",
+            command=self._deck_summary_text.yview,
+        )
+        self._deck_summary_scroll_y.grid(row=0, column=1, sticky="ns")
+
+        self._deck_summary_scroll_x = ttk.Scrollbar(
+            self._deck_summary_tab,
+            orient="horizontal",
+            command=self._deck_summary_text.xview,
+        )
+        self._deck_summary_scroll_x.grid(row=1, column=0, sticky="ew")
+
+        self._deck_summary_text.configure(
+            yscrollcommand=self._deck_summary_scroll_y.set,
+            xscrollcommand=self._deck_summary_scroll_x.set,
+        )
+        self._deck_summary_text.configure(state="disabled")
+
+        self.notebook.add(self._deck_summary_tab, text="Deck Summary")
+
         # Initial placeholder
         self.set_state(None)
         self.set_prompt(None)
+        self.set_deck_summary(None)
 
     def set_state(self, state: dict[str, Any] | None) -> None:
         """Render the provided state as pretty-printed JSON."""
@@ -356,6 +393,20 @@ class StateView(ttk.Frame):
         self._prompt_text.delete("1.0", "end")
         self._prompt_text.insert("1.0", rendered)
         self._prompt_text.configure(state="disabled")
+
+    def set_deck_summary(self, deck_summary: str | None) -> None:
+        """Update the Deck Summary tab content."""
+        if deck_summary is None or not str(deck_summary).strip():
+            rendered = "<no deck summary yet>\n"
+        else:
+            rendered = str(deck_summary).strip()
+            if not rendered.endswith("\n"):
+                rendered += "\n"
+
+        self._deck_summary_text.configure(state="normal")
+        self._deck_summary_text.delete("1.0", "end")
+        self._deck_summary_text.insert("1.0", rendered)
+        self._deck_summary_text.configure(state="disabled")
 
 
 __all__ = ["StatusBarView", "StateFieldsView", "StateView"]
