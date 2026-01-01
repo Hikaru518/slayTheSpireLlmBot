@@ -71,6 +71,8 @@ POTION
 
 NOTE:
 - If you see monster with HP <= 0 in the list. It means they are dead and inactive (unless stated). It is not an error.
+- The monster index remains the same after you play a card or after a monster dies. It does not shift.
+- A monster's intent shows what action it will take on its next turn after the player acts. This information is authoritative. If a monster's intent conflicts with other knowledge, always prioritize the intent for predicting the monster's next move.
 
 {{var:gameplay_knowledge_block}}
 

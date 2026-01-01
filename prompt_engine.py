@@ -24,6 +24,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from map_summary import build_map_summary
+
 
 def _norm_scene_type(scene_type: str | None) -> str:
     """Normalize CommunicationMod screen_type (case/whitespace only)."""
@@ -127,6 +129,7 @@ def _enforce_prompt_token_limit(prompt: str, *, max_tokens: int) -> None:
 
 _GAMEPLAY_KNOWLEDGE_CACHE: str | None = None
 _COMBAT_PROTOCOL_CACHE: str | None = None
+_MAP_PROTOCOL_CACHE: str | None = None
 
 
 def _project_root() -> Path:
@@ -228,6 +231,47 @@ def _load_combat_protocol_block() -> str:
         ]
     ).strip()
     return _COMBAT_PROTOCOL_CACHE
+
+
+def _load_map_protocol_block() -> str:
+    """Load and cache CommunicationMod MAP protocol/spec reference text.
+
+    This is intended to be embedded in the MAP scene *static instructions* as quoted reference.
+    """
+    global _MAP_PROTOCOL_CACHE
+    if isinstance(_MAP_PROTOCOL_CACHE, str):
+        return _MAP_PROTOCOL_CACHE
+
+    rel = "game_knowledge/communication_mod_protocal/MAP_STATE_SPEC.md"
+    p = (
+        _project_root()
+        / "game_knowledge"
+        / "communication_mod_protocal"
+        / "MAP_STATE_SPEC.md"
+    )
+    if not p.exists():
+        _MAP_PROTOCOL_CACHE = "\n".join(
+            [
+                "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+                f"NOTE: protocol file not found: {rel}",
+            ]
+        ).strip()
+        return _MAP_PROTOCOL_CACHE
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    _MAP_PROTOCOL_CACHE = "\n".join(
+        [
+            "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    return _MAP_PROTOCOL_CACHE
 
 
 def _safe_str(v: Any, default: str = "N/A") -> str:
@@ -410,6 +454,7 @@ class PromptEngine:
         # KV-cache friendly: load once at startup.
         self._gameplay_knowledge_block = _load_gameplay_knowledge_block()
         self._combat_protocol_block = _load_combat_protocol_block()
+        self._map_protocol_block = _load_map_protocol_block()
 
         # Prompt templates (runtime, file-based). Fallback to hardcoded strings if missing.
         # NOTE: runtime templates live under repository root `prompts/` (docs/ is reserved for design docs).
@@ -420,6 +465,7 @@ class PromptEngine:
         self._combat_history_template: str | None = None
         self._combat_reward_history_template: str | None = None
         self._deck_summary_static_template: str | None = None
+        self._map_static_template: str | None = None
         try:
             self._shared_static_template = self._template_loader.load_expanded(
                 "shared/static_instructions.md"
@@ -450,6 +496,12 @@ class PromptEngine:
             ).strip()
         except Exception:
             self._deck_summary_static_template = None
+        try:
+            self._map_static_template = self._template_loader.load_expanded(
+                "map/static_instructions.md"
+            ).strip()
+        except Exception:
+            self._map_static_template = None
 
         # Hard prompt token limit guardrail (approximate; overestimates).
         self._prompt_max_tokens = (
@@ -598,6 +650,29 @@ class PromptEngine:
                 self._gameplay_knowledge_block,
             ]
         )
+
+    def _get_map_static_instructions(self) -> str:
+        """Get MAP-only static instructions (KV-cache friendly)."""
+        if (
+            isinstance(self._map_static_template, str)
+            and self._map_static_template.strip()
+        ):
+            return self._template_loader.render_text(
+                self._map_static_template,
+                vars={"map_protocol_block": self._map_protocol_block},
+            ).strip()
+
+        # Fallback (in case runtime template is missing).
+        return "\n".join(
+            [
+                self._get_static_instructions().strip(),
+                "",
+                "=== MAP SCENE INSTRUCTIONS (KV-cache friendly) ===",
+                "You are at the Slay the Spire MAP screen. Your goal is to choose the next node/path.",
+                "",
+                self._map_protocol_block,
+            ]
+        ).strip()
 
     def _render_combat_history_command_block(self, history: list[Any]) -> str:
         tpl = (
@@ -817,7 +892,51 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        # Add a compact, computed map summary (bounded) for the LLM.
+        try:
+            summary = build_map_summary(game_state)
+            txt = _as_json(summary)
+            max_chars = _parse_int_env(
+                os.getenv("STS_MAP_SUMMARY_MAX_CHARS"), default=4000
+            )
+            if isinstance(max_chars, int) and max_chars > 0 and len(txt) > max_chars:
+                summary = {
+                    "map_summary": {
+                        "choices": {},
+                        "global_warnings": [
+                            f"map_summary omitted due to size limit (len={len(txt)} > max_chars={max_chars})"
+                        ],
+                    }
+                }
+                txt = _as_json(summary)
+
+            extra_lines.append("")
+            extra_lines.append("map_summary (json):")
+            extra_lines.append(txt)
+        except Exception as e:
+            extra_lines.append("")
+            extra_lines.append("map_summary (json):")
+            extra_lines.append(
+                _as_json(
+                    {
+                        "map_summary": {
+                            "choices": {},
+                            "global_warnings": [
+                                f"FAILED to compute map_summary: {type(e).__name__}: {e}"
+                            ],
+                        }
+                    }
+                )
+            )
+
+        return self._build_prompt(
+            scene_instructions,
+            state,
+            knowledge,
+            extra_lines,
+            runtime=runtime,
+            static_instructions_override=self._get_map_static_instructions(),
+        )
 
     def _render_shop_screen(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
