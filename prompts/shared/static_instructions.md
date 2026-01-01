@@ -99,6 +99,7 @@ Command rules:
 
 Important:
 - The dynamic context below can be very long; focus on what matters.
-- Prefer valid commands over risky ones.
+- Prefer valid commands over invalid ones.
+- When adding a new potion, first check if you already have three potions. If you do, you must use or discard one before picking up the new potion.
 
 

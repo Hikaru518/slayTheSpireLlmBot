@@ -130,6 +130,8 @@ def _enforce_prompt_token_limit(prompt: str, *, max_tokens: int) -> None:
 _GAMEPLAY_KNOWLEDGE_CACHE: str | None = None
 _COMBAT_PROTOCOL_CACHE: str | None = None
 _MAP_PROTOCOL_CACHE: str | None = None
+_GRID_PROTOCOL_CACHE: str | None = None
+_SHOP_SCREEN_PROTOCOL_CACHE: str | None = None
 
 
 def _project_root() -> Path:
@@ -272,6 +274,88 @@ def _load_map_protocol_block() -> str:
         ]
     ).strip()
     return _MAP_PROTOCOL_CACHE
+
+
+def _load_grid_protocol_block() -> str:
+    """Load and cache CommunicationMod GRID protocol/spec reference text.
+
+    This is intended to be embedded in the GRID scene *static instructions* as quoted reference.
+    """
+    global _GRID_PROTOCOL_CACHE
+    if isinstance(_GRID_PROTOCOL_CACHE, str):
+        return _GRID_PROTOCOL_CACHE
+
+    rel = "game_knowledge/communication_mod_protocal/GRID_STATE_SPEC.md"
+    p = (
+        _project_root()
+        / "game_knowledge"
+        / "communication_mod_protocal"
+        / "GRID_STATE_SPEC.md"
+    )
+    if not p.exists():
+        _GRID_PROTOCOL_CACHE = "\n".join(
+            [
+                "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+                f"NOTE: protocol file not found: {rel}",
+            ]
+        ).strip()
+        return _GRID_PROTOCOL_CACHE
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    _GRID_PROTOCOL_CACHE = "\n".join(
+        [
+            "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    return _GRID_PROTOCOL_CACHE
+
+
+def _load_shop_screen_protocol_block() -> str:
+    """Load and cache CommunicationMod SHOP_SCREEN protocol/spec reference text.
+
+    This is intended to be embedded in the SHOP_SCREEN scene *static instructions* as quoted reference.
+    """
+    global _SHOP_SCREEN_PROTOCOL_CACHE
+    if isinstance(_SHOP_SCREEN_PROTOCOL_CACHE, str):
+        return _SHOP_SCREEN_PROTOCOL_CACHE
+
+    rel = "game_knowledge/communication_mod_protocal/SHOP_SCREEN_STATE_SPEC.md"
+    p = (
+        _project_root()
+        / "game_knowledge"
+        / "communication_mod_protocal"
+        / "SHOP_SCREEN_STATE_SPEC.md"
+    )
+    if not p.exists():
+        _SHOP_SCREEN_PROTOCOL_CACHE = "\n".join(
+            [
+                "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+                f"NOTE: protocol file not found: {rel}",
+            ]
+        ).strip()
+        return _SHOP_SCREEN_PROTOCOL_CACHE
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    _SHOP_SCREEN_PROTOCOL_CACHE = "\n".join(
+        [
+            "=== COMMUNICATION PROTOCOL (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    return _SHOP_SCREEN_PROTOCOL_CACHE
 
 
 def _safe_str(v: Any, default: str = "N/A") -> str:
@@ -455,6 +539,8 @@ class PromptEngine:
         self._gameplay_knowledge_block = _load_gameplay_knowledge_block()
         self._combat_protocol_block = _load_combat_protocol_block()
         self._map_protocol_block = _load_map_protocol_block()
+        self._grid_protocol_block = _load_grid_protocol_block()
+        self._shop_screen_protocol_block = _load_shop_screen_protocol_block()
 
         # Prompt templates (runtime, file-based). Fallback to hardcoded strings if missing.
         # NOTE: runtime templates live under repository root `prompts/` (docs/ is reserved for design docs).
@@ -464,8 +550,11 @@ class PromptEngine:
         self._combat_static_template: str | None = None
         self._combat_history_template: str | None = None
         self._combat_reward_history_template: str | None = None
+        self._shop_history_template: str | None = None
         self._deck_summary_static_template: str | None = None
         self._map_static_template: str | None = None
+        self._grid_static_template: str | None = None
+        self._shop_screen_static_template: str | None = None
         try:
             self._shared_static_template = self._template_loader.load_expanded(
                 "shared/static_instructions.md"
@@ -491,6 +580,12 @@ class PromptEngine:
         except Exception:
             self._combat_reward_history_template = None
         try:
+            self._shop_history_template = self._template_loader.load_expanded(
+                "shop/history_suggestions.md"
+            ).strip()
+        except Exception:
+            self._shop_history_template = None
+        try:
             self._deck_summary_static_template = self._template_loader.load_expanded(
                 "deck_summary/static_instructions.md"
             ).strip()
@@ -502,6 +597,18 @@ class PromptEngine:
             ).strip()
         except Exception:
             self._map_static_template = None
+        try:
+            self._grid_static_template = self._template_loader.load_expanded(
+                "grid/static_instructions.md"
+            ).strip()
+        except Exception:
+            self._grid_static_template = None
+        try:
+            self._shop_screen_static_template = self._template_loader.load_expanded(
+                "shop_screen/static_instructions.md"
+            ).strip()
+        except Exception:
+            self._shop_screen_static_template = None
 
         # Hard prompt token limit guardrail (approximate; overestimates).
         self._prompt_max_tokens = (
@@ -674,6 +781,52 @@ class PromptEngine:
             ]
         ).strip()
 
+    def _get_grid_static_instructions(self) -> str:
+        """Get GRID-only static instructions (KV-cache friendly)."""
+        if (
+            isinstance(self._grid_static_template, str)
+            and self._grid_static_template.strip()
+        ):
+            return self._template_loader.render_text(
+                self._grid_static_template,
+                vars={"grid_protocol_block": self._grid_protocol_block},
+            ).strip()
+
+        # Fallback (in case runtime template is missing).
+        return "\n".join(
+            [
+                self._get_static_instructions().strip(),
+                "",
+                "=== GRID SCENE INSTRUCTIONS (KV-cache friendly) ===",
+                "You are at a GRID selection screen. Your goal is to select cards/options and confirm.",
+                "",
+                self._grid_protocol_block,
+            ]
+        ).strip()
+
+    def _get_shop_screen_static_instructions(self) -> str:
+        """Get SHOP_SCREEN-only static instructions (KV-cache friendly)."""
+        if (
+            isinstance(self._shop_screen_static_template, str)
+            and self._shop_screen_static_template.strip()
+        ):
+            return self._template_loader.render_text(
+                self._shop_screen_static_template,
+                vars={"shop_screen_protocol_block": self._shop_screen_protocol_block},
+            ).strip()
+
+        # Fallback (in case runtime template is missing).
+        return "\n".join(
+            [
+                self._get_static_instructions().strip(),
+                "",
+                "=== SHOP_SCREEN SCENE INSTRUCTIONS (KV-cache friendly) ===",
+                "You are at the Shop screen. Your goal is to buy items within gold constraints, or leave.",
+                "",
+                self._shop_screen_protocol_block,
+            ]
+        ).strip()
+
     def _render_combat_history_command_block(self, history: list[Any]) -> str:
         tpl = (
             self._combat_history_template
@@ -694,6 +847,17 @@ class PromptEngine:
         )
         return self._template_loader.render_text(
             tpl, vars={"reward_history_json": _as_json(history)}
+        ).strip()
+
+    def _render_shop_history_block(self, history: list[Any]) -> str:
+        tpl = (
+            self._shop_history_template
+            if isinstance(self._shop_history_template, str)
+            and self._shop_history_template.strip()
+            else "shop_history (shop flow; latest LLM suggestions; json list):\n{{var:shop_history_json}}\n"
+        )
+        return self._template_loader.render_text(
+            tpl, vars={"shop_history_json": _as_json(history)}
         ).strip()
 
     def _render_common_state_info(self, state: dict[str, Any]) -> str:
@@ -761,6 +925,11 @@ class PromptEngine:
         # Inject optional memory blocks (deck_summary) into dynamic context for ALL scenes.
         injected_extra: list[str] = []
         if isinstance(runtime, dict):
+            shop_history = runtime.get("shop_history")
+            if isinstance(shop_history, list):
+                injected_extra.append(self._render_shop_history_block(shop_history))
+                injected_extra.append("")
+
             deck_summary = runtime.get("deck_summary")
             if isinstance(deck_summary, str) and deck_summary.strip():
                 injected_extra.append("deck_summary (memory):")
@@ -784,6 +953,9 @@ class PromptEngine:
 
         extra = []
         if injected_extra:
+            # Avoid trailing blank line if we ended with "".
+            while injected_extra and injected_extra[-1] == "":
+                injected_extra.pop()
             extra.extend(injected_extra)
             if extra_state_lines:
                 extra.append("")
@@ -959,7 +1131,14 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions,
+            state,
+            knowledge,
+            extra_lines,
+            runtime=runtime,
+            static_instructions_override=self._get_shop_screen_static_instructions(),
+        )
 
     def _render_card_reward(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1158,7 +1337,14 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions,
+            state,
+            knowledge,
+            extra_lines,
+            runtime=runtime,
+            static_instructions_override=self._get_grid_static_instructions(),
+        )
 
     def _render_hand_select(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]

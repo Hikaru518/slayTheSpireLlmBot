@@ -56,6 +56,20 @@ class TestPromptEngine:
         # It should be part of static instructions (KV-cache friendly), before dynamic context.
         assert prompt.index("MAP_STATE_SPEC.md") < prompt.index("=== DYNAMIC CONTEXT")
 
+    def test_shop_screen_includes_shop_screen_state_spec_in_static(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="SHOP_SCREEN", state={}, knowledge={})
+        assert "Shop Screen State Specification" in prompt
+        assert prompt.index("Shop Screen State Specification") < prompt.index(
+            "=== DYNAMIC CONTEXT"
+        )
+
+    def test_grid_includes_grid_state_spec_in_static(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="GRID", state={}, knowledge={})
+        assert "Grid State Specification" in prompt
+        assert prompt.index("Grid State Specification") < prompt.index("=== DYNAMIC CONTEXT")
+
     def test_map_includes_map_summary_in_dynamic(self) -> None:
         engine = PromptEngine()
         state = {
@@ -131,6 +145,49 @@ class TestPromptEngine:
         )
         assert "reward_history" in prompt
         assert '[{"action":"CHOOSE card","reason":"pick a card reward"}]' in prompt
+
+    def test_shop_screen_includes_shop_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="SHOP_SCREEN",
+            state={},
+            knowledge={},
+            runtime={
+                "shop_history": [
+                    {
+                        "scene": "SHOP_SCREEN",
+                        "actions": ["CHOOSE 0", "LEAVE"],
+                        "reason": "buy then leave",
+                    }
+                ]
+            },
+        )
+        assert "shop_history" in prompt
+        assert (
+            '[{"actions":["CHOOSE 0","LEAVE"],"reason":"buy then leave","scene":"SHOP_SCREEN"}]'
+            in prompt
+        )
+
+    def test_shop_room_includes_shop_history_block(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(
+            scene_type="SHOP_ROOM",
+            state={},
+            knowledge={},
+            runtime={
+                "shop_history": [
+                    {
+                        "scene": "SHOP_ROOM",
+                        "actions": ["CHOOSE 1"],
+                        "reason": "enter shop",
+                    }
+                ]
+            },
+        )
+        assert "shop_history" in prompt
+        assert (
+            '[{"actions":["CHOOSE 1"],"reason":"enter shop","scene":"SHOP_ROOM"}]' in prompt
+        )
 
     def test_card_reward_does_not_include_reward_history_block(self) -> None:
         engine = PromptEngine()

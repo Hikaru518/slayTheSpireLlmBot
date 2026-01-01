@@ -95,6 +95,57 @@ class RewardFlowHistoryBuffer:
         return list(self._entries)
 
 
+@dataclass
+class ShopFlowHistoryBuffer:
+    """Rolling history for shop-flow (SHOP_ROOM <-> SHOP_SCREEN).
+
+    Stores recent LLM suggestions as {scene, actions, reason}.
+
+    Reset rules:
+    - Clear when leaving shop screens (scene_type not in {SHOP_ROOM, SHOP_SCREEN})
+    - Clear when floor changes (best-effort) to avoid cross-floor leakage
+    """
+
+    max_entries: int = 5
+    _floor: int | None = None
+    _entries: deque[dict[str, Any]] = field(default_factory=deque)
+
+    def reset_if_needed(self, *, scene_type: str, state: dict[str, Any]) -> None:
+        st = str(scene_type or "").strip().upper()
+        gs = _safe_dict(state.get("game_state"))
+        # In CommunicationMod, shop-related sub-screens (e.g. GRID for purge) can still be in
+        # room_type="ShopRoom". We treat that as still inside the shop flow.
+        room_type = str(gs.get("room_type", "")).strip().lower()
+        in_shop_room = room_type == "shoproom"
+
+        if (not in_shop_room) and (st not in ("SHOP_ROOM", "SHOP_SCREEN")):
+            self._floor = None
+            self._entries.clear()
+            return
+
+        floor = gs.get("floor")
+        if isinstance(floor, int):
+            if self._floor is None:
+                self._floor = floor
+            elif floor != self._floor:
+                self._floor = floor
+                self._entries.clear()
+
+    def append_suggestion(self, *, scene: Any, actions: Any, reason: Any) -> None:
+        s = str(scene).strip() if scene is not None else ""
+        a = actions if isinstance(actions, list) else []
+        r = str(reason).strip() if reason is not None else ""
+        a2 = [str(x).strip() for x in a if str(x).strip()]
+        if (not s) and (not a2) and (not r):
+            return
+        self._entries.append({"scene": s, "actions": a2, "reason": r})
+        while len(self._entries) > int(self.max_entries):
+            self._entries.popleft()
+
+    def to_list(self) -> list[dict[str, Any]]:
+        return list(self._entries)
+
+
 def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
     """Strict JSON parser for v0.3 InstructionList.
 
@@ -789,6 +840,9 @@ class SuggestionGenerator:
         # Reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
         self._reward_flow_history = RewardFlowHistoryBuffer(max_entries=5)
 
+        # Shop-flow rolling history (across SHOP_ROOM <-> SHOP_SCREEN).
+        self._shop_flow_history = ShopFlowHistoryBuffer(max_entries=5)
+
         # Deck summary memory (updated only when needed).
         self._deck_summary: dict[str, Any] | None = None
         self._deck_fingerprint: DeckFingerprint | None = None
@@ -904,6 +958,8 @@ class SuggestionGenerator:
             with self._lock:
                 # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
                 self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+                # Keep shop-flow history lifecycle correct even if we don't show it on this screen.
+                self._shop_flow_history.reset_if_needed(scene_type=scene_type, state=state)
 
                 # Deck summary tracking (all scenes).
                 self._update_deck_summary_state_locked(scene_type=scene_type, state=state)
@@ -914,6 +970,15 @@ class SuggestionGenerator:
 
                 if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
                     runtime["reward_history"] = self._reward_flow_history.to_list()
+
+                # Shop flow memory should be available for shop sub-screens too
+                # (e.g. GRID for purge/remove) as long as room_type is ShopRoom.
+                gs = _safe_dict(state.get("game_state"))
+                in_shop_room = (
+                    str(gs.get("room_type", "")).strip().lower() == "shoproom"
+                )
+                if in_shop_room or scene_type in ("SHOP_ROOM", "SHOP_SCREEN"):
+                    runtime["shop_history"] = self._shop_flow_history.to_list()
 
                 runtime["deck_summary"] = self._deck_summary_to_text(self._deck_summary)
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
@@ -1074,6 +1139,7 @@ class SuggestionGenerator:
             inferred = _infer_scene_type(game_state)
             with self._lock:
                 self._reward_flow_history.reset_if_needed(scene_type=inferred, state=state)
+                self._shop_flow_history.reset_if_needed(scene_type=inferred, state=state)
                 self._update_deck_summary_state_locked(scene_type=inferred, state=state)
         except Exception:
             # Best-effort; history must never break suggestion generation.
@@ -1356,6 +1422,8 @@ class SuggestionGenerator:
             with self._lock:
                 # Keep reward-flow history lifecycle correct even if we don't show it on this screen.
                 self._reward_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+                # Keep shop-flow history lifecycle correct even if we don't show it on this screen.
+                self._shop_flow_history.reset_if_needed(scene_type=scene_type, state=state)
 
                 # Deck summary tracking (all scenes).
                 self._update_deck_summary_state_locked(scene_type=scene_type, state=state)
@@ -1366,6 +1434,13 @@ class SuggestionGenerator:
 
                 if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
                     runtime["reward_history"] = self._reward_flow_history.to_list()
+
+                gs = _safe_dict(state.get("game_state"))
+                in_shop_room = (
+                    str(gs.get("room_type", "")).strip().lower() == "shoproom"
+                )
+                if in_shop_room or scene_type in ("SHOP_ROOM", "SHOP_SCREEN"):
+                    runtime["shop_history"] = self._shop_flow_history.to_list()
 
                 runtime["deck_summary"] = self._deck_summary_to_text(self._deck_summary)
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
@@ -1583,6 +1658,28 @@ class SuggestionGenerator:
                     first = parsed.action_list[0]
                     self._reward_flow_history.append_suggestion(
                         _action_obj_to_display(first), parsed.reason
+                    )
+
+        # Record shop-flow rolling history (across SHOP_ROOM <-> SHOP_SCREEN).
+        if (
+            (
+                scene_type in ("SHOP_ROOM", "SHOP_SCREEN")
+                or str(_safe_dict(state.get("game_state")).get("room_type", "")).strip().lower()
+                == "shoproom"
+            )
+            and parsed.action_list
+            and (not parsed.errors)
+        ):
+            with self._lock:
+                if gen_id == self._generation_id:
+                    self._shop_flow_history.reset_if_needed(scene_type=scene_type, state=state)
+                    actions_display = [
+                        _action_obj_to_display(x)
+                        for x in parsed.action_list
+                        if isinstance(x, dict)
+                    ]
+                    self._shop_flow_history.append_suggestion(
+                        scene=scene_type, actions=actions_display, reason=parsed.reason
                     )
 
         logger.info(
