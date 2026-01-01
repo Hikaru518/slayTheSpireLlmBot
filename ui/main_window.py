@@ -7,6 +7,7 @@ Concrete UI components are added in later tasks.
 from __future__ import annotations
 
 from concurrent.futures import Future
+from datetime import datetime
 import logging
 import time
 import tkinter as tk
@@ -14,6 +15,7 @@ from tkinter import ttk
 from typing import Any
 
 from command_history import CommandHistory
+from llm_history import LLMHistory
 from ui.command_input import CommandInputView
 from ui.llm_panel import LLMPanel, LLMPanelState
 from ui.state_view import StateFieldsView, StateView, StatusBarView
@@ -71,8 +73,13 @@ class MainWindow(tk.Tk):
         # Shared command history store (used by input + right-side tab)
         self.command_history = command_history or CommandHistory()
 
+        # v0.3 T7: In-memory parsed result history store (per-run).
+        self.llm_history = LLMHistory()
+
         self.state_view = StateView(
-            self.right_frame, command_history=self.command_history
+            self.right_frame,
+            command_history=self.command_history,
+            llm_history=self.llm_history,
         )
         self.state_view.grid(row=0, column=0, sticky="nsew")
 
@@ -174,6 +181,22 @@ class MainWindow(tk.Tk):
         except Exception:
             # Swallow to avoid breaking command send UX.
             pass
+
+    @staticmethod
+    def _infer_scene_type_for_history(state: dict[str, Any] | None) -> str:
+        """Best-effort scene inference, matching the existing COMBAT inference rule."""
+        if not isinstance(state, dict):
+            return "UNKNOWN"
+        gs = state.get("game_state")
+        if not isinstance(gs, dict):
+            return "UNKNOWN"
+        screen_type = str(gs.get("screen_type", "")).strip().upper()
+        if screen_type and screen_type != "NONE":
+            return screen_type
+        room_phase = str(gs.get("room_phase", "")).strip().upper()
+        if room_phase == "COMBAT":
+            return "COMBAT"
+        return screen_type if screen_type else "UNKNOWN"
 
     def set_suggestion_generator(self, generator: Any) -> None:
         """Set the suggestion generator instance (called by gui_app.py)."""
@@ -951,6 +974,29 @@ class MainWindow(tk.Tk):
                         can_use=can_use,
                         action_list_lines=action_list_lines,
                     )
+
+                    # v0.3 T7: Append parsed-only result to in-memory history for browsing.
+                    try:
+                        mem = getattr(result, "memory", None)
+                        payload = {
+                            "format": getattr(result, "format", "instruction_list_v0_3_obj"),
+                            "action_list": list(action_list) if isinstance(action_list, list) else [],
+                            "reason": str(reason or ""),
+                            "errors": list(errors) if isinstance(errors, list) else [],
+                            "memory": dict(mem) if isinstance(mem, dict) else None,
+                        }
+                        self.llm_history.add_record(
+                            timestamp=datetime.now(),
+                            scene=self._infer_scene_type_for_history(self._current_state),
+                            payload=payload,
+                        )
+                        try:
+                            self.state_view.llm_history_view.refresh()
+                        except Exception:
+                            pass
+                    except Exception:
+                        # History is best-effort and must not break UI flow.
+                        pass
 
                     # Auto-run: when suggestion completes, send it automatically.
                     if (
