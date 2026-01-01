@@ -17,10 +17,8 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
-from command_history import CommandHistory
 from llm_history import LLMHistory
 from state_fields import StateField
-from ui.command_history_view import CommandHistoryView
 from ui.command_reference import CommandReferenceView
 from ui.llm_history_view import LLMHistoryView
 from ui.logs_panel import LogsPanel
@@ -237,8 +235,6 @@ class StateView(ttk.Frame):
         self,
         parent: tk.Misc,
         *,
-        command_history: CommandHistory | None = None,
-        command_history_limit: int = 50,
         llm_history: LLMHistory | None = None,
         llm_history_limit: int = 50,
     ) -> None:
@@ -286,15 +282,6 @@ class StateView(ttk.Frame):
         # Logs tab (T11)
         self.logs_panel = LogsPanel(self.notebook)
         self.notebook.add(self.logs_panel, text="Logs")
-
-        # Command history tab (moved from CommandInputView)
-        self.command_history = command_history or CommandHistory()
-        self.command_history_view = CommandHistoryView(
-            self.notebook,
-            history=self.command_history,
-            history_limit=command_history_limit,
-        )
-        self.notebook.add(self.command_history_view, text="Command History")
 
         # LLM History tab (v0.3 T7): browse parsed-only suggestion results
         self.llm_history = llm_history or LLMHistory()

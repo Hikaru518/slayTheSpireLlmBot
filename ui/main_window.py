@@ -14,7 +14,6 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any
 
-from command_history import CommandHistory
 from llm_history import LLMHistory
 from ui.command_input import CommandInputView
 from ui.llm_panel import LLMPanel, LLMPanelState
@@ -27,7 +26,7 @@ logger = logging.getLogger(__name__)
 class MainWindow(tk.Tk):
     """Main application window with placeholder layout regions."""
 
-    def __init__(self, *, command_history: CommandHistory | None = None) -> None:
+    def __init__(self) -> None:
         super().__init__()
 
         self.title("Slay the Spire LLM Bot (v0.1)")
@@ -70,15 +69,11 @@ class MainWindow(tk.Tk):
         self.right_frame.columnconfigure(0, weight=1)
         self.right_frame.rowconfigure(0, weight=1)
 
-        # Shared command history store (used by input + right-side tab)
-        self.command_history = command_history or CommandHistory()
-
         # v0.3 T7: In-memory parsed result history store (per-run).
         self.llm_history = LLMHistory()
 
         self.state_view = StateView(
             self.right_frame,
-            command_history=self.command_history,
             llm_history=self.llm_history,
         )
         self.state_view.grid(row=0, column=0, sticky="nsew")
@@ -145,8 +140,6 @@ class MainWindow(tk.Tk):
 
         self.command_input = CommandInputView(
             self.command_input_frame,
-            history=self.command_history,
-            on_history_updated=self._on_history_updated,
         )
         self.command_input.grid(row=0, column=0, sticky="ew")
 
@@ -172,14 +165,6 @@ class MainWindow(tk.Tk):
                 self.main_paned.sashpos(0, 340)  # type: ignore[attr-defined]
         except Exception:
             # If sash isn't ready (or platform differs), ignore.
-            pass
-
-    def _on_history_updated(self) -> None:
-        # Refresh right-side tab view (Tk main thread).
-        try:
-            self.state_view.command_history_view.refresh()
-        except Exception:
-            # Swallow to avoid breaking command send UX.
             pass
 
     @staticmethod

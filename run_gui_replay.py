@@ -22,7 +22,6 @@ import queue
 from pathlib import Path
 from typing import Any
 
-from command_history import CommandHistory
 from config import BOT_LOG_DIR, get_llm_config, get_llm_routing_config
 from knowledge_base import KnowledgeBase
 from llm_client import create_llm_client
@@ -98,9 +97,7 @@ def run_gui_replay(argv: list[str] | None = None) -> None:
     except Exception:
         logger.exception("Knowledge base failed to load (continuing without it)")
 
-    # Shared in-memory history store.
-    command_history = CommandHistory()
-    window = MainWindow(command_history=command_history)
+    window = MainWindow()
 
     # Suggestion generator: enabled only when API key is available (manual refresh).
     suggestion_generator: SuggestionGenerator | None = None
