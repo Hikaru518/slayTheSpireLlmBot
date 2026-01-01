@@ -48,13 +48,6 @@ class FakeStateView:
         self.states: list[dict[str, Any] | None] = []
         self.prompts: list[str | None] = []
 
-        # gui_app accesses window.state_view.command_history_view.refresh() indirectly
-        class _CHV:
-            def refresh(self) -> None:
-                return
-
-        self.command_history_view = _CHV()
-
     def set_state(self, state: dict[str, Any] | None) -> None:
         self.states.append(state)
 

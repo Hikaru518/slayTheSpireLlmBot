@@ -61,8 +61,6 @@ class TestMainWindow:
             assert hasattr(window, "set_current_state")
             assert hasattr(window, "poll_suggestion_future")
             assert hasattr(window, "set_llm_configure_callback")
-            # Command history moved to right-side notebook tab
-            assert hasattr(window.state_view, "command_history_view")
             # Deck Summary tab exists on right-side notebook
             assert hasattr(window.state_view, "set_deck_summary")
             try:

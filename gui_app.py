@@ -13,7 +13,6 @@ import logging
 import queue
 from typing import Any
 
-from command_history import CommandHistory
 from config import BOT_LOG_DIR
 from config import get_llm_config, get_llm_routing_config
 from config import get_trace_enabled, get_trace_runs_dir
@@ -69,11 +68,8 @@ def run_gui() -> None:
     # Queue for parsed state dicts (produced by stdin thread, consumed by Tk thread).
     state_queue: queue.Queue[dict[str, Any]] = queue.Queue()
 
-    # Shared in-memory history store.
-    command_history = CommandHistory()
-
     # Construct GUI first (on main thread).
-    window = MainWindow(command_history=command_history)
+    window = MainWindow()
 
     # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
     suggestion_generator: SuggestionGenerator | None = None
