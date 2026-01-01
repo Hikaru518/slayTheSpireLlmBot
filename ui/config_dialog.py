@@ -1,6 +1,6 @@
-"""LLM configuration dialog (v0.2 T7).
+"""LLM configuration dialog (v0.2 T7, v0.3 T8).
 
-This dialog edits and persists LLM settings to `llm_config.json` via config.save_llm_config().
+This dialog edits and persists LLM settings to `llm_config.json` via config.save_llm_routing_config().
 
 Design notes:
 - It is a modal dialog (grab_set).
@@ -15,7 +15,13 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Callable
 
-from config import LLMConfig, LLMProvider, get_llm_config, save_llm_config
+from config import (
+    LLMConfig,
+    LLMProvider,
+    get_llm_config,
+    get_llm_routing_config,
+    save_llm_routing_config,
+)
 from llm_client import create_llm_client
 
 
@@ -51,6 +57,16 @@ _DEFAULT_MODELS: dict[LLMProvider, str] = {
     "glm": _GLM_MODELS[0],
 }
 
+_ROUTING_SCENES: list[str] = [
+    "COMBAT",
+    "COMBAT_REWARD",
+    "MAP",
+    "CARD_REWARD",
+    "SHOP_SCREEN",
+    "EVENT",
+    "REST",
+]
+
 
 class ConfigDialog(tk.Toplevel):
     def __init__(
@@ -69,6 +85,7 @@ class ConfigDialog(tk.Toplevel):
 
         # Model (effective config; env vars may override file values, but UI keeps it simple).
         self._initial_cfg = get_llm_config()
+        self._initial_routing = get_llm_routing_config()
 
         # ---- UI state variables ----
         self._provider_var = tk.StringVar(value=self._initial_cfg.provider)
@@ -84,7 +101,20 @@ class ConfigDialog(tk.Toplevel):
         root.grid(row=0, column=0, sticky="nsew")
         root.columnconfigure(0, weight=1)
 
-        provider_frame = ttk.LabelFrame(root, text="Provider", padding=(8, 6))
+        # Internal mapping: displayed name -> provider value.
+        self._provider_name_to_value = {name: value for name, value in _PROVIDERS}
+
+        # Notebook: Global / Routing
+        self._notebook = ttk.Notebook(root)
+        self._notebook.grid(row=0, column=0, sticky="nsew")
+
+        global_tab = ttk.Frame(self._notebook, padding=(0, 0))
+        routing_tab = ttk.Frame(self._notebook, padding=(0, 0))
+        self._notebook.add(global_tab, text="Global")
+        self._notebook.add(routing_tab, text="Routing")
+
+        # ---------------- Global tab ----------------
+        provider_frame = ttk.LabelFrame(global_tab, text="Provider", padding=(8, 6))
         provider_frame.grid(row=0, column=0, sticky="ew")
         provider_frame.columnconfigure(1, weight=1)
 
@@ -98,13 +128,10 @@ class ConfigDialog(tk.Toplevel):
         )
         self._provider_cb.grid(row=0, column=1, sticky="ew", pady=3)
         self._provider_cb.bind("<<ComboboxSelected>>", self._on_provider_changed)
-
-        # Internal mapping: displayed name -> provider value.
-        self._provider_name_to_value = {name: value for name, value in _PROVIDERS}
         # Initialize selection
         self._provider_cb.set(self._provider_display_name(self._initial_cfg.provider))
 
-        api_frame = ttk.LabelFrame(root, text="API Key", padding=(8, 6))
+        api_frame = ttk.LabelFrame(global_tab, text="API Key", padding=(8, 6))
         api_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         api_frame.columnconfigure(1, weight=1)
 
@@ -114,7 +141,7 @@ class ConfigDialog(tk.Toplevel):
         self._api_entry = ttk.Entry(api_frame, textvariable=self._api_key_var, show="*")
         self._api_entry.grid(row=0, column=1, sticky="ew", pady=3)
 
-        model_frame = ttk.LabelFrame(root, text="Model", padding=(8, 6))
+        model_frame = ttk.LabelFrame(global_tab, text="Model", padding=(8, 6))
         model_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         model_frame.columnconfigure(1, weight=1)
 
@@ -124,7 +151,7 @@ class ConfigDialog(tk.Toplevel):
         self._model_cb = ttk.Combobox(model_frame, textvariable=self._model_var)
         self._model_cb.grid(row=0, column=1, sticky="ew", pady=3)
 
-        params = ttk.LabelFrame(root, text="Parameters", padding=(8, 6))
+        params = ttk.LabelFrame(global_tab, text="Parameters", padding=(8, 6))
         params.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         params.columnconfigure(1, weight=1)
 
@@ -160,13 +187,130 @@ class ConfigDialog(tk.Toplevel):
         self._timeout_entry = ttk.Entry(params, textvariable=self._timeout_var)
         self._timeout_entry.grid(row=3, column=1, sticky="ew", pady=3)
 
-        # Status line
-        self._status = ttk.Label(root, text="", foreground="gray")
-        self._status.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self._refresh_model_choices()
 
-        # Buttons
+        # ---------------- Routing tab ----------------
+        routing_tab.columnconfigure(0, weight=1)
+
+        header = ttk.LabelFrame(routing_tab, text="Routing", padding=(8, 6))
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(1, weight=1)
+        ttk.Label(
+            header,
+            text=(
+                "Per-scene full override. API key is always taken from Global."
+            ),
+            foreground="gray",
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+
+        self._test_scene_var = tk.StringVar(value="COMBAT")
+        ttk.Label(header, text="Test scene:").grid(
+            row=1, column=0, sticky="w", padx=(0, 8), pady=(8, 0)
+        )
+        self._test_scene_cb = ttk.Combobox(
+            header,
+            values=_ROUTING_SCENES,
+            textvariable=self._test_scene_var,
+            state="readonly",
+        )
+        self._test_scene_cb.grid(row=1, column=1, sticky="ew", pady=(8, 0))
+
+        self._routing_notebook = ttk.Notebook(routing_tab)
+        self._routing_notebook.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+
+        # Per-scene widgets/state
+        self._scene_vars: dict[str, dict[str, tk.Variable]] = {}
+        self._scene_model_cbs: dict[str, ttk.Combobox] = {}
+        self._scene_provider_cbs: dict[str, ttk.Combobox] = {}
+
+        for scene in _ROUTING_SCENES:
+            tab = ttk.Frame(self._routing_notebook, padding=(0, 0))
+            self._routing_notebook.add(tab, text=scene)
+            tab.columnconfigure(1, weight=1)
+
+            # Load initial effective config for this scene (global + routing file values).
+            eff = self._initial_routing.effective_config(scene)
+
+            p_var = tk.StringVar(value=str(eff.provider))
+            m_var = tk.StringVar(value=str(eff.model))
+            b_var = tk.StringVar(value=str(eff.base_url))
+            t_var = tk.DoubleVar(value=float(eff.temperature))
+            mt_var = tk.StringVar(value=str(eff.max_tokens))
+            to_var = tk.StringVar(value=str(eff.timeout_seconds))
+            self._scene_vars[scene] = {
+                "provider": p_var,
+                "model": m_var,
+                "base_url": b_var,
+                "temperature": t_var,
+                "max_tokens": mt_var,
+                "timeout_seconds": to_var,
+            }
+
+            row = 0
+            lf = ttk.LabelFrame(tab, text=f"{scene} config", padding=(8, 6))
+            lf.grid(row=row, column=0, columnspan=2, sticky="ew")
+            lf.columnconfigure(1, weight=1)
+
+            ttk.Label(lf, text="Provider:").grid(
+                row=0, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            provider_cb = ttk.Combobox(
+                lf,
+                values=[name for name, _ in _PROVIDERS],
+                state="readonly",
+            )
+            provider_cb.grid(row=0, column=1, sticky="ew", pady=3)
+            provider_cb.set(self._provider_display_name(eff.provider))
+            provider_cb.bind(
+                "<<ComboboxSelected>>",
+                lambda _evt, s=scene: self._on_scene_provider_changed(s),
+            )
+            self._scene_provider_cbs[scene] = provider_cb
+
+            ttk.Label(lf, text="Model:").grid(
+                row=1, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            model_cb = ttk.Combobox(lf, textvariable=m_var)
+            model_cb.grid(row=1, column=1, sticky="ew", pady=3)
+            self._scene_model_cbs[scene] = model_cb
+
+            ttk.Label(lf, text="Base URL:").grid(
+                row=2, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            ttk.Entry(lf, textvariable=b_var).grid(
+                row=2, column=1, sticky="ew", pady=3
+            )
+
+            ttk.Label(lf, text="Temperature:").grid(
+                row=3, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            ttk.Entry(lf, textvariable=t_var).grid(
+                row=3, column=1, sticky="ew", pady=3
+            )
+
+            ttk.Label(lf, text="Max Tokens:").grid(
+                row=4, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            ttk.Entry(lf, textvariable=mt_var).grid(
+                row=4, column=1, sticky="ew", pady=3
+            )
+
+            ttk.Label(lf, text="Timeout (s):").grid(
+                row=5, column=0, sticky="w", padx=(0, 8), pady=3
+            )
+            ttk.Entry(lf, textvariable=to_var).grid(
+                row=5, column=1, sticky="ew", pady=3
+            )
+
+            # Configure model list based on provider
+            self._refresh_scene_model_choices(scene)
+
+        # Status line + buttons live outside tabs (bottom of dialog)
+        self._status = ttk.Label(root, text="", foreground="gray")
+        self._status.grid(row=1, column=0, sticky="w", pady=(8, 0))
+
         btns = ttk.Frame(root)
-        btns.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        btns.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         btns.columnconfigure(0, weight=1)
 
         self._save_btn = ttk.Button(btns, text="Save", command=self._on_save)
@@ -182,8 +326,6 @@ class ConfigDialog(tk.Toplevel):
         self._test_save_btn.grid(row=0, column=1, sticky="w", padx=(8, 0))
         self._reset_btn.grid(row=0, column=2, sticky="e", padx=(8, 0))
         self._cancel_btn.grid(row=0, column=3, sticky="e", padx=(8, 0))
-
-        self._refresh_model_choices()
 
         # Modal behavior
         try:
@@ -245,6 +387,60 @@ class ConfigDialog(tk.Toplevel):
             # Reserved providers: allow free-form, but no official list yet.
             self._model_cb.configure(values=[])
 
+    def _scene_selected_provider(self, scene: str) -> LLMProvider:
+        cb = self._scene_provider_cbs.get(scene)
+        if cb is None:
+            return "deepseek"
+        name = cb.get()
+        return self._provider_name_to_value.get(name, "deepseek")
+
+    def _on_scene_provider_changed(self, scene: str) -> None:
+        vars = self._scene_vars.get(scene)
+        if not vars:
+            return
+        prev_provider = str(vars["provider"].get() or "deepseek")
+        new_provider = self._scene_selected_provider(scene)
+        vars["provider"].set(new_provider)
+
+        # Auto-switch base_url/model if still equals previous provider defaults.
+        try:
+            if str(vars["base_url"].get()).strip() == _DEFAULT_BASE_URLS.get(  # type: ignore[arg-type]
+                prev_provider, ""
+            ):
+                vars["base_url"].set(_DEFAULT_BASE_URLS.get(new_provider, ""))
+        except Exception:
+            pass
+        try:
+            if str(vars["model"].get()).strip() == _DEFAULT_MODELS.get(  # type: ignore[arg-type]
+                prev_provider, ""
+            ):
+                vars["model"].set(_DEFAULT_MODELS.get(new_provider, ""))
+        except Exception:
+            pass
+
+        self._refresh_scene_model_choices(scene)
+
+    def _refresh_scene_model_choices(self, scene: str) -> None:
+        cb = self._scene_model_cbs.get(scene)
+        vars = self._scene_vars.get(scene)
+        if cb is None or not vars:
+            return
+        provider = self._scene_selected_provider(scene)
+        if provider == "deepseek":
+            cb.configure(values=_DEEPSEEK_MODELS)
+            if str(vars["model"].get()).strip() == "":
+                vars["model"].set(_DEEPSEEK_MODELS[0])
+        elif provider == "openai":
+            cb.configure(values=_OPENAI_MODELS)
+            if str(vars["model"].get()).strip() == "":
+                vars["model"].set(_OPENAI_MODELS[0])
+        elif provider == "glm":
+            cb.configure(values=_GLM_MODELS)
+            if str(vars["model"].get()).strip() == "":
+                vars["model"].set(_GLM_MODELS[0])
+        else:
+            cb.configure(values=[])
+
     def _on_temp(self, _value: str) -> None:
         try:
             self._temp_label.configure(text=f"{self._temp_var.get():.2f}")
@@ -264,7 +460,7 @@ class ConfigDialog(tk.Toplevel):
         self._status.configure(text=msg)
 
     # ---- Model building + validation ----
-    def _build_config(self) -> tuple[LLMConfig | None, str | None]:
+    def _build_global_config(self) -> tuple[LLMConfig | None, str | None]:
         provider = self._selected_provider()
         api_key = self._api_key_var.get().strip()
         model = self._model_var.get().strip()
@@ -313,6 +509,63 @@ class ConfigDialog(tk.Toplevel):
         )
         return cfg, None
 
+    def _build_routing_dict(self) -> tuple[dict[str, object] | None, str | None]:
+        """Build routing dict (v0.3 schema) from UI variables (full override per scene)."""
+        routing: dict[str, object] = {}
+        for scene in _ROUTING_SCENES:
+            vars = self._scene_vars.get(scene)
+            if not vars:
+                return None, f"Missing routing UI state for scene: {scene}"
+
+            provider = str(vars["provider"].get() or "").strip()
+            model = str(vars["model"].get() or "").strip()
+            base_url = str(vars["base_url"].get() or "").strip()
+            try:
+                temperature = float(vars["temperature"].get())  # type: ignore[arg-type]
+            except Exception:
+                return None, f"{scene}: Temperature must be a number."
+            try:
+                max_tokens = int(str(vars["max_tokens"].get()).strip())
+                if max_tokens <= 0:
+                    return None, f"{scene}: Max Tokens must be a positive integer."
+            except Exception:
+                return None, f"{scene}: Max Tokens must be an integer."
+            try:
+                timeout_seconds = float(str(vars["timeout_seconds"].get()).strip())
+                if timeout_seconds <= 0:
+                    return None, f"{scene}: Timeout must be a positive number."
+            except Exception:
+                return None, f"{scene}: Timeout must be a number."
+
+            if provider not in ("deepseek", "openai", "glm"):
+                return None, f"{scene}: Provider must be one of deepseek/openai/glm."
+            if not model:
+                return None, f"{scene}: Model must not be empty."
+            if not base_url:
+                return None, f"{scene}: Base URL must not be empty."
+
+            routing[scene] = {
+                "provider": provider,
+                "model": model,
+                "base_url": base_url,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "timeout_seconds": timeout_seconds,
+            }
+        return routing, None
+
+    def _build_routing_config(self) -> tuple[object | None, str | None]:
+        """Build a v0.3 routing config object for persistence."""
+        global_cfg, err = self._build_global_config()
+        if err is not None or global_cfg is None:
+            return None, err
+        routing, err2 = self._build_routing_dict()
+        if err2 is not None or routing is None:
+            return None, err2
+        from config import LLMRoutingConfig  # local import to keep UI import surface small
+
+        return LLMRoutingConfig(global_config=global_cfg, routing=routing), None
+
     # ---- Actions ----
     def _on_cancel(self) -> None:
         self.destroy()
@@ -328,36 +581,53 @@ class ConfigDialog(tk.Toplevel):
         self._base_url_var.set(base.base_url)
         self._timeout_var.set(str(base.timeout_seconds))
         self._refresh_model_choices()
+        # Reset routing scenes to match global defaults (full override UI).
+        for scene in _ROUTING_SCENES:
+            vars = self._scene_vars.get(scene)
+            cb = self._scene_provider_cbs.get(scene)
+            if not vars or cb is None:
+                continue
+            cb.set(self._provider_display_name(base.provider))
+            vars["provider"].set(base.provider)
+            vars["model"].set(base.model)
+            vars["base_url"].set(base.base_url)
+            vars["temperature"].set(float(base.temperature))
+            vars["max_tokens"].set(str(base.max_tokens))
+            vars["timeout_seconds"].set(str(base.timeout_seconds))
+            self._refresh_scene_model_choices(scene)
         self._status.configure(text="Reset to defaults (not saved).")
 
-    def _persist_and_close(self, cfg: LLMConfig) -> None:
-        save_llm_config(cfg)
+    def _persist_and_close(self, routing_cfg: object) -> None:
+        # routing_cfg is a config.LLMRoutingConfig instance (built by _build_routing_config)
+        save_llm_routing_config(routing_cfg)  # type: ignore[arg-type]
         if self._on_saved is not None:
             try:
-                self._on_saved(cfg)
+                self._on_saved(routing_cfg)  # type: ignore[arg-type]
             except Exception:
-                # Don't block closing due to callback issues.
                 pass
         self.destroy()
 
     def _on_save(self) -> None:
-        cfg, err = self._build_config()
-        if err is not None or cfg is None:
+        routing_cfg, err = self._build_routing_config()
+        if err is not None or routing_cfg is None:
             messagebox.showerror("Invalid config", err or "Invalid configuration.")
             return
-        self._persist_and_close(cfg)
+        self._persist_and_close(routing_cfg)
 
     def _on_test_save(self) -> None:
-        cfg, err = self._build_config()
-        if err is not None or cfg is None:
+        routing_cfg, err = self._build_routing_config()
+        if err is not None or routing_cfg is None:
             messagebox.showerror("Invalid config", err or "Invalid configuration.")
             return
 
-        if cfg.provider not in ("deepseek", "openai", "glm"):
-            messagebox.showwarning(
-                "Provider not supported",
-                "Only DeepSeek/OpenAI are implemented. Please choose one of them to test.",
-            )
+        # Pick effective config for the chosen test scene (full override, api_key from global).
+        test_scene = self._test_scene_var.get().strip().upper() or "COMBAT"
+        try:
+            eff_cfg = routing_cfg.effective_config(test_scene)  # type: ignore[union-attr]
+        except Exception:
+            eff_cfg = None
+        if eff_cfg is None:
+            messagebox.showerror("Invalid config", f"Failed to build effective config for {test_scene}.")
             return
 
         self._set_busy(True, "Testing LLM connection...")
@@ -366,7 +636,7 @@ class ConfigDialog(tk.Toplevel):
             ok = False
             msg = ""
             try:
-                client = create_llm_client(cfg)
+                client = create_llm_client(eff_cfg)
                 # Keep the test prompt very small.
                 prompt = (
                     "Return a JSON object with keys action and reason. "
@@ -394,7 +664,7 @@ class ConfigDialog(tk.Toplevel):
             def on_done() -> None:
                 self._set_busy(False, msg if ok else f"Test failed: {msg}")
                 if ok:
-                    self._persist_and_close(cfg)
+                    self._persist_and_close(routing_cfg)
 
             try:
                 self.after(0, on_done)

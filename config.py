@@ -299,13 +299,50 @@ def save_llm_config(config: LLMConfig) -> None:
         "timeout_seconds": config.timeout_seconds,
         "routing": routing,
     }
+    _write_llm_config_data(data)
+
+
+def _write_llm_config_data(data: Mapping[str, object]) -> None:
+    """Write llm_config.json data (best-effort, logged on failure)."""
     try:
         with LLM_CONFIG_PATH.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(dict(data), f, ensure_ascii=False, indent=2, sort_keys=True)
             f.write("\n")
     except Exception as e:
         logger.warning("Failed to save llm_config.json: %s", e)
         raise
+
+
+def save_llm_routing_config(config: "LLMRoutingConfig") -> None:
+    """Persist v0.3 routing config (global + per-scene overrides) to llm_config.json.
+
+    Notes:
+    - API key is stored only at global level; routing entries do NOT carry secrets.
+    - `routing` keys are normalized to uppercase on write for consistency.
+    """
+    if not isinstance(config, LLMRoutingConfig):
+        raise TypeError("config must be an LLMRoutingConfig")
+
+    gc = config.global_config
+    routing: dict[str, object] = {}
+    for k, v in (config.routing or {}).items():
+        if not isinstance(k, str) or not k.strip():
+            continue
+        if not isinstance(v, dict):
+            continue
+        routing[k.strip().upper()] = dict(v)
+
+    data: dict[str, object] = {
+        "provider": gc.provider,
+        "api_key": gc.api_key or "",
+        "model": gc.model,
+        "temperature": gc.temperature,
+        "max_tokens": gc.max_tokens,
+        "base_url": gc.base_url,
+        "timeout_seconds": gc.timeout_seconds,
+        "routing": routing,
+    }
+    _write_llm_config_data(data)
 
 
 def _parse_provider(value: object | None, *, default: LLMProvider) -> LLMProvider:
@@ -445,6 +482,7 @@ __all__ = [
     "get_trace_enabled",
     "get_trace_runs_dir",
     "save_llm_config",
+    "save_llm_routing_config",
     "TRACE_ENABLED",
     "TRACE_RUNS_DIR",
 ]

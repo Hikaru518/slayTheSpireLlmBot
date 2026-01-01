@@ -10,8 +10,39 @@ from map_summary import build_map_summary
 
 
 def test_build_map_summary_from_example_state() -> None:
-    p = Path(__file__).parent.parent / "debug" / "state_example_MAP.json"
-    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc = {
+        "game_state": {
+            "act": 1,
+            "floor": 1,
+            "screen_type": "MAP",
+            "choice_list": ["x=0", "x=1"],
+            "screen_state": {
+                "next_nodes": [
+                    {"x": 0, "y": 0, "symbol": "M"},
+                    {"x": 1, "y": 0, "symbol": "?"},
+                ]
+            },
+            "map": [
+                {"x": 0, "y": 0, "symbol": "M", "children": [{"x": 0, "y": 1}]},
+                {"x": 1, "y": 0, "symbol": "?", "children": [{"x": 1, "y": 1}]},
+                {
+                    "x": 0,
+                    "y": 1,
+                    "symbol": "R",
+                    "children": [{"x": 0, "y": 2}, {"x": 1, "y": 2}],
+                },
+                {
+                    "x": 1,
+                    "y": 1,
+                    "symbol": "$",
+                    "children": [{"x": 1, "y": 2}, {"x": 2, "y": 2}],
+                },
+                {"x": 0, "y": 2, "symbol": "E", "children": []},
+                {"x": 1, "y": 2, "symbol": "M", "children": []},
+                {"x": 2, "y": 2, "symbol": "R", "children": []},
+            ],
+        }
+    }
     game_state = doc.get("game_state", {})
 
     out = build_map_summary(game_state)
