@@ -12,6 +12,7 @@ Test coverage:
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import sys
 from typing import Any
 
@@ -44,6 +45,26 @@ class TestPromptEngine:
         assert prompt.index("game_knowledge/gameplay/Cards.md") < prompt.index(
             "game_knowledge/gameplay/Debuff.md"
         )
+
+    def test_map_includes_map_state_spec_in_static(self) -> None:
+        engine = PromptEngine()
+        prompt = engine.render(scene_type="MAP", state={}, knowledge={})
+        assert (
+            "BEGIN QUOTED FILE: game_knowledge/communication_mod_protocal/MAP_STATE_SPEC.md"
+            in prompt
+        )
+        # It should be part of static instructions (KV-cache friendly), before dynamic context.
+        assert prompt.index("MAP_STATE_SPEC.md") < prompt.index("=== DYNAMIC CONTEXT")
+
+    def test_map_includes_map_summary_in_dynamic(self) -> None:
+        engine = PromptEngine()
+        p = Path(__file__).parent.parent / "debug" / "state_example_MAP.json"
+        state = json.loads(p.read_text(encoding="utf-8"))
+        prompt = engine.render(scene_type="MAP", state=state, knowledge={})
+        assert "=== DYNAMIC CONTEXT" in prompt
+        assert "map_summary (json):" in prompt
+        assert prompt.index("map_summary (json):") > prompt.index("=== DYNAMIC CONTEXT")
+        assert prompt.index("map_summary (json):") < prompt.index("state_json (raw, pretty):")
 
     def test_combat_includes_history_command_block(self) -> None:
         engine = PromptEngine()
