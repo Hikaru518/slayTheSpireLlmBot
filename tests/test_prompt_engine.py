@@ -58,8 +58,39 @@ class TestPromptEngine:
 
     def test_map_includes_map_summary_in_dynamic(self) -> None:
         engine = PromptEngine()
-        p = Path(__file__).parent.parent / "debug" / "state_example_MAP.json"
-        state = json.loads(p.read_text(encoding="utf-8"))
+        state = {
+            "game_state": {
+                "act": 1,
+                "floor": 1,
+                "screen_type": "MAP",
+                "choice_list": ["x=0", "x=1"],
+                "screen_state": {
+                    "next_nodes": [
+                        {"x": 0, "y": 0, "symbol": "M"},
+                        {"x": 1, "y": 0, "symbol": "?"},
+                    ]
+                },
+                "map": [
+                    {"x": 0, "y": 0, "symbol": "M", "children": [{"x": 0, "y": 1}]},
+                    {"x": 1, "y": 0, "symbol": "?", "children": [{"x": 1, "y": 1}]},
+                    {
+                        "x": 0,
+                        "y": 1,
+                        "symbol": "R",
+                        "children": [{"x": 0, "y": 2}, {"x": 1, "y": 2}],
+                    },
+                    {
+                        "x": 1,
+                        "y": 1,
+                        "symbol": "$",
+                        "children": [{"x": 1, "y": 2}, {"x": 2, "y": 2}],
+                    },
+                    {"x": 0, "y": 2, "symbol": "E", "children": []},
+                    {"x": 1, "y": 2, "symbol": "M", "children": []},
+                    {"x": 2, "y": 2, "symbol": "R", "children": []},
+                ],
+            }
+        }
         prompt = engine.render(scene_type="MAP", state=state, knowledge={})
         assert "=== DYNAMIC CONTEXT" in prompt
         assert "map_summary (json):" in prompt
