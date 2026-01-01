@@ -1,0 +1,7 @@
+{"plan_id":"p1","run_id":"run_test","scene":"COMBAT","state_path":"blobs/state_before.json","ts":"t0","type":"state_received"}
+{"plan_id":"p1","prompt_path":"blobs/prompt.md","run_id":"run_test","scene":"COMBAT","ts":"t1","type":"prompt_rendered"}
+{"llm_output_path":"blobs/llm.txt","plan_id":"p1","run_id":"run_test","scene":"COMBAT","ts":"t2","type":"llm_output"}
+{"payload":{"action_list":[],"errors":[],"format":"x"},"plan_id":"p1","run_id":"run_test","scene":"COMBAT","ts":"t3","type":"instructions_parsed"}
+{"payload":{"command":"WAIT 1"},"plan_id":"p1","run_id":"run_test","scene":"COMBAT","step_id":1,"ts":"t4","type":"command_sent"}
+{"plan_id":"p1","run_id":"run_test","scene":"COMBAT","state_path":"blobs/state_after.json","ts":"t5","type":"state_received"}
+{"payload":{"command":"WAIT 2"},"plan_id":"p1","run_id":"run_test","scene":"COMBAT","step_id":2,"ts":"t6","type":"command_sent"}

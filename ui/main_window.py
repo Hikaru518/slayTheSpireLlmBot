@@ -15,6 +15,7 @@ from tkinter import ttk
 from typing import Any
 
 from llm_history import LLMHistory
+from replay_controller import ReplayController, ReplayViewState
 from ui.command_input import CommandInputView
 from ui.llm_panel import LLMPanel, LLMPanelState
 from ui.state_view import StateFieldsView, StateView, StatusBarView
@@ -143,6 +144,17 @@ class MainWindow(tk.Tk):
         )
         self.command_input.grid(row=0, column=0, sticky="ew")
 
+        # v0.3 T10: Replay controller + tab wiring (mutual exclusion with auto-run).
+        self.replay_controller = ReplayController(
+            send_command=self.command_input.send_command_text,
+            on_state_changed=self._on_replay_state_changed,
+            timeout_seconds=self._auto_run_timeout_seconds,
+        )
+        try:
+            self.state_view.replay_view.set_controller(self.replay_controller)
+        except Exception:
+            pass
+
         # Bind u/r/c hotkeys globally; ignore while typing in Command Input Entry.
         # NOTE: Must run after `self.command_input` is created (Tk's __getattr__ would otherwise
         # forward missing attribute lookups into tkapp and crash).
@@ -254,6 +266,16 @@ class MainWindow(tk.Tk):
         # Auto-run progression hooks.
         self._auto_run_on_state_update(state)
 
+        # Replay progression + live state view update.
+        try:
+            self.state_view.replay_view.set_live_state(state)
+        except Exception:
+            pass
+        try:
+            self.replay_controller.on_live_state_update(state, state_seq=self._state_seq)
+        except Exception:
+            pass
+
     def _on_auto_run_toggled(self, enabled: bool) -> None:
         enabled = bool(enabled)
         self._auto_run_enabled = enabled
@@ -302,6 +324,32 @@ class MainWindow(tk.Tk):
                     can_refresh=self._suggestion_generator is not None,
                     can_use=bool(self._last_suggested_action),
                 )
+
+    def _on_replay_state_changed(self, st: ReplayViewState) -> None:
+        """Enforce Replay mutual exclusion with auto-run and manual command input."""
+        # If replay is active (trace loaded or running/paused), auto-run must be off.
+        replay_active = bool(st.run_dir) and st.phase != "IDLE"
+        if replay_active and self._auto_run_enabled:
+            try:
+                self._on_auto_run_toggled(False)
+            except Exception:
+                pass
+
+        # Running replay locks Command Input to prevent double writes; Pause enables takeover.
+        running = st.phase.startswith("RUNNING_")
+        paused = st.phase == "PAUSED"
+        want_enabled = True
+        if running:
+            want_enabled = False
+        if paused:
+            want_enabled = True
+        # Auto-run still has precedence if it were enabled (shouldn't happen after forcing off).
+        if self._auto_run_enabled:
+            want_enabled = False
+        try:
+            self.command_input.set_enabled(want_enabled)
+        except Exception:
+            pass
 
     def _stop_auto_run(self, reason: str) -> None:
         """Stop auto-run programmatically (timeout / not in_game)."""
