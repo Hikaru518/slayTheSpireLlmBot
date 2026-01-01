@@ -89,17 +89,63 @@ class ConfigDialog(tk.Toplevel):
 
         # ---- UI state variables ----
         self._provider_var = tk.StringVar(value=self._initial_cfg.provider)
-        self._api_key_var = tk.StringVar(value=self._initial_cfg.api_key or "")
         self._model_var = tk.StringVar(value=self._initial_cfg.model)
         self._temp_var = tk.DoubleVar(value=float(self._initial_cfg.temperature))
         self._max_tokens_var = tk.StringVar(value=str(self._initial_cfg.max_tokens))
         self._base_url_var = tk.StringVar(value=self._initial_cfg.base_url)
         self._timeout_var = tk.StringVar(value=str(self._initial_cfg.timeout_seconds))
 
+        # v0.4: per-provider API keys (Global). These are used when routing switches providers.
+        # Back-compat: if only the legacy global api_key exists, prefill the selected provider key.
+        initial_provider_keys: dict[LLMProvider, str] = {"deepseek": "", "openai": "", "glm": ""}
+        try:
+            pk = getattr(self._initial_routing, "provider_api_keys", None)
+            if isinstance(pk, dict):
+                for p in ("deepseek", "openai", "glm"):
+                    v = pk.get(p)
+                    if isinstance(v, str) and v.strip():
+                        initial_provider_keys[p] = v.strip()
+        except Exception:
+            pass
+        try:
+            legacy_key = (self._initial_cfg.api_key or "").strip()
+            if legacy_key and not initial_provider_keys.get(self._initial_cfg.provider):
+                initial_provider_keys[self._initial_cfg.provider] = legacy_key
+        except Exception:
+            pass
+        # Extra migration help: if older configs used per-scene api_key overrides, use them to
+        # prefill provider keys for their selected providers (if not already set).
+        try:
+            r = getattr(self._initial_routing, "routing", None)
+            if isinstance(r, dict):
+                for _scene, ov in r.items():
+                    if not isinstance(ov, dict):
+                        continue
+                    p = ov.get("provider")
+                    k = ov.get("api_key")
+                    if (
+                        isinstance(p, str)
+                        and p in ("deepseek", "openai", "glm")
+                        and isinstance(k, str)
+                        and k.strip()
+                        and not initial_provider_keys.get(p)  # type: ignore[arg-type]
+                    ):
+                        initial_provider_keys[p] = k.strip()  # type: ignore[assignment]
+        except Exception:
+            pass
+
+        self._provider_api_key_vars: dict[LLMProvider, tk.StringVar] = {
+            "deepseek": tk.StringVar(value=initial_provider_keys["deepseek"]),
+            "openai": tk.StringVar(value=initial_provider_keys["openai"]),
+            "glm": tk.StringVar(value=initial_provider_keys["glm"]),
+        }
+
         # ---- Layout ----
         root = ttk.Frame(self, padding=(10, 10))
         root.grid(row=0, column=0, sticky="nsew")
         root.columnconfigure(0, weight=1)
+        # Let the notebook take the available vertical space in root.
+        root.rowconfigure(0, weight=1)
 
         # Internal mapping: displayed name -> provider value.
         self._provider_name_to_value = {name: value for name, value in _PROVIDERS}
@@ -114,6 +160,8 @@ class ConfigDialog(tk.Toplevel):
         self._notebook.add(routing_tab, text="Routing")
 
         # ---------------- Global tab ----------------
+        # Ensure global tab content stretches to full notebook width.
+        global_tab.columnconfigure(0, weight=1)
         provider_frame = ttk.LabelFrame(global_tab, text="Provider", padding=(8, 6))
         provider_frame.grid(row=0, column=0, sticky="ew")
         provider_frame.columnconfigure(1, weight=1)
@@ -131,15 +179,33 @@ class ConfigDialog(tk.Toplevel):
         # Initialize selection
         self._provider_cb.set(self._provider_display_name(self._initial_cfg.provider))
 
-        api_frame = ttk.LabelFrame(global_tab, text="API Key", padding=(8, 6))
+        api_frame = ttk.LabelFrame(global_tab, text="API Keys (per provider)", padding=(8, 6))
         api_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         api_frame.columnconfigure(1, weight=1)
 
-        ttk.Label(api_frame, text="API Key:").grid(
+        ttk.Label(api_frame, text="DeepSeek:").grid(
             row=0, column=0, sticky="w", padx=(0, 8), pady=3
         )
-        self._api_entry = ttk.Entry(api_frame, textvariable=self._api_key_var, show="*")
-        self._api_entry.grid(row=0, column=1, sticky="ew", pady=3)
+        self._deepseek_api_entry = ttk.Entry(
+            api_frame, textvariable=self._provider_api_key_vars["deepseek"], show="*"
+        )
+        self._deepseek_api_entry.grid(row=0, column=1, sticky="ew", pady=3)
+
+        ttk.Label(api_frame, text="OpenAI:").grid(
+            row=1, column=0, sticky="w", padx=(0, 8), pady=3
+        )
+        self._openai_api_entry = ttk.Entry(
+            api_frame, textvariable=self._provider_api_key_vars["openai"], show="*"
+        )
+        self._openai_api_entry.grid(row=1, column=1, sticky="ew", pady=3)
+
+        ttk.Label(api_frame, text="GLM:").grid(
+            row=2, column=0, sticky="w", padx=(0, 8), pady=3
+        )
+        self._glm_api_entry = ttk.Entry(
+            api_frame, textvariable=self._provider_api_key_vars["glm"], show="*"
+        )
+        self._glm_api_entry.grid(row=2, column=1, sticky="ew", pady=3)
 
         model_frame = ttk.LabelFrame(global_tab, text="Model", padding=(8, 6))
         model_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -198,7 +264,7 @@ class ConfigDialog(tk.Toplevel):
         ttk.Label(
             header,
             text=(
-                "Per-scene full override. API key is always taken from Global."
+                "Per-scene full override. API key is selected by provider from Global API Keys."
             ),
             foreground="gray",
         ).grid(row=0, column=0, columnspan=2, sticky="w")
@@ -214,6 +280,9 @@ class ConfigDialog(tk.Toplevel):
             state="readonly",
         )
         self._test_scene_cb.grid(row=1, column=1, sticky="ew", pady=(8, 0))
+
+        self._test_btn = ttk.Button(header, text="Test", command=self._on_test_only)
+        self._test_btn.grid(row=1, column=2, sticky="e", padx=(8, 0), pady=(8, 0))
 
         self._routing_notebook = ttk.Notebook(routing_tab)
         self._routing_notebook.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
@@ -333,7 +402,7 @@ class ConfigDialog(tk.Toplevel):
         except Exception:
             pass
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        self.after(0, self._api_entry.focus_set)
+        self.after(0, self._deepseek_api_entry.focus_set)
 
     # ---- UI helpers ----
     def _provider_display_name(self, provider: LLMProvider) -> str:
@@ -452,6 +521,7 @@ class ConfigDialog(tk.Toplevel):
         state = "disabled" if busy else "normal"
         for b in (
             self._save_btn,
+            self._test_btn,
             self._test_save_btn,
             self._reset_btn,
             self._cancel_btn,
@@ -462,13 +532,21 @@ class ConfigDialog(tk.Toplevel):
     # ---- Model building + validation ----
     def _build_global_config(self) -> tuple[LLMConfig | None, str | None]:
         provider = self._selected_provider()
-        api_key = self._api_key_var.get().strip()
+
+        # Collect provider->api_key mapping.
+        provider_api_keys: dict[LLMProvider, str] = {
+            "deepseek": self._provider_api_key_vars["deepseek"].get().strip(),
+            "openai": self._provider_api_key_vars["openai"].get().strip(),
+            "glm": self._provider_api_key_vars["glm"].get().strip(),
+        }
+        # For back-compat: global_config.api_key remains, but is derived from selected provider's key.
+        api_key = provider_api_keys.get(provider, "").strip()
         model = self._model_var.get().strip()
         base_url = self._base_url_var.get().strip()
 
         # Validation
         if not api_key:
-            return None, "API Key must not be empty."
+            return None, f"API Key for provider {provider} must not be empty."
         if provider == "openai" and not api_key.startswith("sk-"):
             # Not hard-fail; but warn.
             pass
@@ -544,7 +622,7 @@ class ConfigDialog(tk.Toplevel):
             if not base_url:
                 return None, f"{scene}: Base URL must not be empty."
 
-            routing[scene] = {
+            entry: dict[str, object] = {
                 "provider": provider,
                 "model": model,
                 "base_url": base_url,
@@ -552,10 +630,11 @@ class ConfigDialog(tk.Toplevel):
                 "max_tokens": max_tokens,
                 "timeout_seconds": timeout_seconds,
             }
+            routing[scene] = entry
         return routing, None
 
     def _build_routing_config(self) -> tuple[object | None, str | None]:
-        """Build a v0.3 routing config object for persistence."""
+        """Build a v0.4 routing config object for persistence."""
         global_cfg, err = self._build_global_config()
         if err is not None or global_cfg is None:
             return None, err
@@ -564,7 +643,30 @@ class ConfigDialog(tk.Toplevel):
             return None, err2
         from config import LLMRoutingConfig  # local import to keep UI import surface small
 
-        return LLMRoutingConfig(global_config=global_cfg, routing=routing), None
+        # Validate provider keys against providers actually used.
+        provider_keys: dict[LLMProvider, str] = {
+            "deepseek": self._provider_api_key_vars["deepseek"].get().strip(),
+            "openai": self._provider_api_key_vars["openai"].get().strip(),
+            "glm": self._provider_api_key_vars["glm"].get().strip(),
+        }
+        used: set[str] = {str(global_cfg.provider)}
+        for _scene, ov in routing.items():
+            if isinstance(ov, dict):
+                p = ov.get("provider")
+                if isinstance(p, str) and p.strip():
+                    used.add(p.strip().lower())
+        missing = [p for p in sorted(used) if p in ("deepseek", "openai", "glm") and not provider_keys.get(p)]  # type: ignore[arg-type]
+        if missing:
+            return None, f"Missing API key for provider(s): {', '.join(missing)}"
+
+        # Persist global api_key as the selected provider's key (back-compat),
+        # and persist provider_api_keys for routing.
+        return (
+            LLMRoutingConfig(
+                global_config=global_cfg, routing=routing, provider_api_keys=provider_keys
+            ),
+            None,
+        )
 
     # ---- Actions ----
     def _on_cancel(self) -> None:
@@ -574,7 +676,11 @@ class ConfigDialog(tk.Toplevel):
         base = LLMConfig()
         self._provider_cb.set(self._provider_display_name(base.provider))
         self._provider_var.set(base.provider)
-        self._api_key_var.set("")
+        for p in ("deepseek", "openai", "glm"):
+            try:
+                self._provider_api_key_vars[p].set("")
+            except Exception:
+                pass
         self._model_var.set(base.model)
         self._temp_var.set(float(base.temperature))
         self._max_tokens_var.set(str(base.max_tokens))
@@ -620,7 +726,7 @@ class ConfigDialog(tk.Toplevel):
             messagebox.showerror("Invalid config", err or "Invalid configuration.")
             return
 
-        # Pick effective config for the chosen test scene (full override, api_key from global).
+        # Pick effective config for the chosen test scene.
         test_scene = self._test_scene_var.get().strip().upper() or "COMBAT"
         try:
             eff_cfg = routing_cfg.effective_config(test_scene)  # type: ignore[union-attr]
@@ -673,6 +779,65 @@ class ConfigDialog(tk.Toplevel):
                 pass
 
         t = threading.Thread(target=worker, name="LLMConfigTest", daemon=True)
+        t.start()
+
+    def _on_test_only(self) -> None:
+        """Test the selected scene config without saving."""
+        routing_cfg, err = self._build_routing_config()
+        if err is not None or routing_cfg is None:
+            messagebox.showerror("Invalid config", err or "Invalid configuration.")
+            return
+
+        test_scene = self._test_scene_var.get().strip().upper() or "COMBAT"
+        try:
+            eff_cfg = routing_cfg.effective_config(test_scene)  # type: ignore[union-attr]
+        except Exception:
+            eff_cfg = None
+        if eff_cfg is None:
+            messagebox.showerror(
+                "Invalid config", f"Failed to build effective config for {test_scene}."
+            )
+            return
+
+        self._set_busy(True, f"Testing LLM connection ({test_scene})...")
+
+        def worker() -> None:
+            ok = False
+            msg = ""
+            try:
+                client = create_llm_client(eff_cfg)
+                prompt = (
+                    "Return a JSON object with keys action and reason. "
+                    'Respond exactly: {"action":"WAIT","reason":"ok"}'
+                )
+                action, reason = client.generate_suggestion(prompt)
+                bad = (
+                    "authentication failed" in reason.lower()
+                    or "rate limited" in reason.lower()
+                    or "llm error" in reason.lower()
+                    or "request failed" in reason.lower()
+                    or "timed out" in reason.lower()
+                    or "missing" in reason.lower()
+                )
+                if bad:
+                    ok = False
+                    msg = reason or "LLM test failed."
+                else:
+                    ok = True
+                    msg = f"LLM test ok (action={action})."
+            except Exception as e:
+                ok = False
+                msg = str(e)
+
+            def on_done() -> None:
+                self._set_busy(False, msg if ok else f"Test failed: {msg}")
+
+            try:
+                self.after(0, on_done)
+            except Exception:
+                pass
+
+        t = threading.Thread(target=worker, name="LLMConfigTestOnly", daemon=True)
         t.start()
 
 

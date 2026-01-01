@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 import os
@@ -140,6 +140,7 @@ class LLMConfig:
 
 class LLMRoutingOverrides(TypedDict, total=False):
     provider: str
+    api_key: str
     model: str
     base_url: str
     temperature: float
@@ -153,6 +154,8 @@ class LLMRoutingConfig:
 
     global_config: LLMConfig
     routing: dict[str, LLMRoutingOverrides]
+    # v0.4: provider->api_key mapping (used when routing switches providers).
+    provider_api_keys: dict[LLMProvider, str] = field(default_factory=dict)
 
     def effective_config(self, scene: str | None) -> LLMConfig:
         """Return effective config for a scene (global + routing overrides)."""
@@ -165,6 +168,23 @@ class LLMRoutingConfig:
 
         base = self.global_config
         provider = _parse_provider(overrides.get("provider"), default=base.provider)
+
+        # API key resolution order:
+        # 1) explicit per-scene override (back-compat)
+        # 2) provider_api_keys mapping for the selected provider
+        # 3) global default api_key
+        api_key: str | None = None
+        if isinstance(overrides.get("api_key"), str) and overrides.get("api_key").strip():
+            api_key = overrides.get("api_key").strip()
+        else:
+            try:
+                mapped = self.provider_api_keys.get(provider)
+                if isinstance(mapped, str) and mapped.strip():
+                    api_key = mapped.strip()
+            except Exception:
+                api_key = None
+        if api_key is None or not str(api_key).strip():
+            api_key = base.api_key
         model = (
             overrides.get("model").strip()
             if isinstance(overrides.get("model"), str)
@@ -197,7 +217,7 @@ class LLMRoutingConfig:
 
         return LLMConfig(
             provider=provider,
-            api_key=base.api_key,
+            api_key=api_key,
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -324,6 +344,16 @@ def save_llm_routing_config(config: "LLMRoutingConfig") -> None:
         raise TypeError("config must be an LLMRoutingConfig")
 
     gc = config.global_config
+
+    # v0.4: provider->api_key mapping (omit empty)
+    api_keys: dict[str, str] = {}
+    try:
+        for p, k in (config.provider_api_keys or {}).items():
+            if p in ("deepseek", "openai", "glm") and isinstance(k, str) and k.strip():
+                api_keys[str(p)] = k.strip()
+    except Exception:
+        api_keys = {}
+
     routing: dict[str, object] = {}
     for k, v in (config.routing or {}).items():
         if not isinstance(k, str) or not k.strip():
@@ -341,6 +371,7 @@ def save_llm_routing_config(config: "LLMRoutingConfig") -> None:
         "base_url": gc.base_url,
         "timeout_seconds": gc.timeout_seconds,
         "routing": routing,
+        "api_keys": api_keys,
     }
     _write_llm_config_data(data)
 
@@ -383,15 +414,23 @@ def get_llm_config() -> LLMConfig:
     )
     provider = _parse_provider(os.getenv("STS_LLM_PROVIDER"), default=provider)
 
-    api_key = (
-        os.getenv("STS_LLM_API_KEY")
-        or (
-            file_cfg.get("api_key")
-            if isinstance(file_cfg.get("api_key"), str)
-            else None
-        )
-        or base.api_key
-    )
+    # API key precedence:
+    # - env STS_LLM_API_KEY
+    # - file api_key (legacy/global default)
+    # - file api_keys[provider] (v0.4 provider map)
+    api_key: str | None = os.getenv("STS_LLM_API_KEY")
+    if api_key is None or not str(api_key).strip():
+        v = file_cfg.get("api_key")
+        if isinstance(v, str) and v.strip():
+            api_key = v.strip()
+    if api_key is None or not str(api_key).strip():
+        m = file_cfg.get("api_keys")
+        if isinstance(m, dict):
+            pv = m.get(provider)
+            if isinstance(pv, str) and pv.strip():
+                api_key = pv.strip()
+    if api_key is None or not str(api_key).strip():
+        api_key = base.api_key
 
     model = os.getenv("STS_LLM_MODEL") or (
         file_cfg.get("model") if isinstance(file_cfg.get("model"), str) else base.model
@@ -464,7 +503,17 @@ def get_llm_routing_config() -> LLMRoutingConfig:
             continue
         routing[k.strip().upper()] = cast(LLMRoutingOverrides, v)
 
-    return LLMRoutingConfig(global_config=global_cfg, routing=routing)
+    provider_api_keys: dict[LLMProvider, str] = {}
+    api_keys_obj = file_cfg.get("api_keys")
+    if isinstance(api_keys_obj, dict):
+        for p in ("deepseek", "openai", "glm"):
+            v = api_keys_obj.get(p)
+            if isinstance(v, str) and v.strip():
+                provider_api_keys[p] = v.strip()  # type: ignore[assignment]
+
+    return LLMRoutingConfig(
+        global_config=global_cfg, routing=routing, provider_api_keys=provider_api_keys
+    )
 
 
 __all__ = [

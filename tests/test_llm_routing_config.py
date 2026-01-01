@@ -60,7 +60,11 @@ def test_save_and_load_llm_routing_config_roundtrip(
             "timeout_seconds": 60.0,
         },
     }
-    routing_cfg = config.LLMRoutingConfig(global_config=global_cfg, routing=routing)
+    routing_cfg = config.LLMRoutingConfig(
+        global_config=global_cfg,
+        routing=routing,
+        provider_api_keys={"openai": "k_map"},
+    )
 
     config.save_llm_routing_config(routing_cfg)
     assert cfg_path.exists()
@@ -77,7 +81,7 @@ def test_save_and_load_llm_routing_config_roundtrip(
     assert eff_map.model == "gpt-4o"
     assert eff_combat.provider != eff_map.provider
     assert eff_combat.base_url != eff_map.base_url
-    # API key should always come from global.
+    # API key comes from provider_api_keys when routing switches providers.
     assert eff_combat.api_key == "k"
-    assert eff_map.api_key == "k"
+    assert eff_map.api_key == "k_map"
 
