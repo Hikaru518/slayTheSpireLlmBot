@@ -22,6 +22,7 @@ from state_fields import StateField
 from ui.command_reference import CommandReferenceView
 from ui.llm_history_view import LLMHistoryView
 from ui.logs_panel import LogsPanel
+from ui.replay_view import ReplayView
 from ui.types import (
     ConnectionStatus,
     HandshakeStatus,
@@ -322,6 +323,10 @@ class StateView(ttk.Frame):
         )
 
         self.notebook.add(self._prompt_tab, text="LLM Prompt")
+
+        # Replay tab (v0.3 T10): attach controller later from MainWindow.
+        self.replay_view = ReplayView(self.notebook, controller=None)
+        self.notebook.add(self.replay_view, text="Replay")
 
         # Deck Summary tab (v0.4): show current in-memory deck_summary
         self._deck_summary_tab = ttk.Frame(self.notebook)

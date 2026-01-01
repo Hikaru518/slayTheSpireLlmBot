@@ -59,7 +59,7 @@ llm_config.json
 runtime_config.json
 
 # Trace runs (can be large; generated at runtime)
-trace_runs/
+/trace_runs
 
 # tmp files
 *.tmp
