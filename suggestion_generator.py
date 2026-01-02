@@ -48,6 +48,8 @@ class SuggestionResultV03:
     errors: list[str]
     # Optional memory payload returned by LLM (e.g. {"deck_summary": "..."}).
     memory: dict[str, Any] | None = None
+    # Trace plan_id for this generation (best-effort; used by UI/autorun diagnostics).
+    plan_id: str | None = None
     format: str = "instruction_list_v0_3_obj"
 
 
@@ -1517,6 +1519,7 @@ class SuggestionGenerator:
                 action_list=[],
                 reason=f"Suggestion generation failed: {e}",
                 errors=[str(e)],
+                plan_id=plan_id,
             )
 
         # Final guard: if stale, ignore result.
@@ -1526,6 +1529,7 @@ class SuggestionGenerator:
                     action_list=[],
                     reason="Cancelled due to newer state.",
                     errors=["cancelled"],
+                    plan_id=None,
                 )
 
         # v0.3 strict JSON parse:
@@ -1550,6 +1554,7 @@ class SuggestionGenerator:
                     reason=fallback_reason,
                     errors=parsed.errors,
                     memory=parsed.memory,
+                    plan_id=plan_id,
                 )
 
         # Validate action objects against available_commands (case-insensitive) and per-type schema.
@@ -1578,6 +1583,7 @@ class SuggestionGenerator:
                 reason=parsed.reason,
                 errors=(parsed.errors + validation_errors),
                 memory=parsed.memory,
+                plan_id=plan_id,
             )
         else:
             parsed = SuggestionResultV03(
@@ -1585,6 +1591,7 @@ class SuggestionGenerator:
                 reason=parsed.reason,
                 errors=parsed.errors,
                 memory=parsed.memory,
+                plan_id=plan_id,
             )
 
         if tr is not None:

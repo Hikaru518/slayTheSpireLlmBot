@@ -70,6 +70,11 @@ def run_gui() -> None:
 
     # Construct GUI first (on main thread).
     window = MainWindow()
+    # Provide trace recorder for custom UI/auto-run events (best-effort).
+    try:
+        window.set_trace_recorder(trace)
+    except Exception:
+        pass
 
     # Suggestion generator (v0.2 T4): enabled only when an LLM API key is available.
     suggestion_generator: SuggestionGenerator | None = None
