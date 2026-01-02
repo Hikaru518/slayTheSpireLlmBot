@@ -523,3 +523,127 @@ class TestMainWindow:
             assert window._deck_summary_future is None
         finally:
             window.destroy()
+
+    def test_auto_run_stops_after_three_consecutive_wait_or_state_outputs(self) -> None:
+        """Auto-run should stop if LLM outputs WAIT/STATE 3 times in a row (loop guard)."""
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            sent: list[str] = []
+
+            def fake_send(cmd: str) -> None:
+                sent.append(cmd)
+
+            window.command_input.send_command_text = fake_send  # type: ignore[method-assign]
+            window._suggestion_generator = object()
+
+            # Inject a fake trace recorder to ensure the event is recorded.
+            events: list[tuple[str, str | None]] = []
+
+            class FakeTrace:
+                def record_event(self, *, type: str, scene: str | None = None, plan_id: str | None = None, payload: dict | None = None) -> None:  # type: ignore[override]
+                    events.append((type, plan_id))
+
+            window.set_trace_recorder(FakeTrace())
+
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["wait", "state"],
+                "game_state": {"screen_type": "MAP", "screen_state": {}, "choice_list": []},
+            }
+            window.set_current_state(state)
+
+            # Enable auto-run and simulate 3 completed suggestions.
+            window._auto_run_enabled = True
+            window._auto_run_phase = "waiting_suggestion"
+
+            class _R:
+                def __init__(self, pid: str) -> None:
+                    self.plan_id = pid
+                    self.action_list = [{"type": "WAIT"}]
+                    self.reason = "wait"
+                    self.errors: list[str] = []
+
+            for i in range(3):
+                fut: Future[object] = Future()
+                fut.set_result(_R(f"plan_{i}"))
+                window._suggestion_future = fut
+                window._auto_run_phase = "waiting_suggestion"
+                window.poll_suggestion_future()
+
+            # First two WAITs are sent; third triggers stop before sending.
+            assert sent == ["WAIT", "WAIT"]
+            assert window._auto_run_enabled is False
+            assert any(t == "autorun_stuck_detected" for (t, _pid) in events)
+        finally:
+            window.destroy()
+
+    def test_auto_run_wait_state_streak_resets_on_non_wait_state_output(self) -> None:
+        """Streak should reset when a suggestion has no WAIT/STATE actions."""
+        if not _has_display():
+            pytest.skip("No display detected (headless environment)")
+
+        try:
+            from ui.main_window import MainWindow
+
+            window = MainWindow()
+        except Exception as e:
+            pytest.skip(f"Tk unavailable: {e}")
+
+        try:
+            window.command_input.send_command_text = lambda _cmd: None  # type: ignore[method-assign]
+            window._suggestion_generator = object()
+            window._auto_run_enabled = True
+            window._auto_run_phase = "waiting_suggestion"
+
+            state = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["choose", "wait", "state"],
+                "game_state": {"screen_type": "MAP", "screen_state": {}, "choice_list": ["x=0"]},
+            }
+            window.set_current_state(state)
+
+            class _Wait:
+                plan_id = "p1"
+                action_list = [{"type": "WAIT"}]
+                reason = "wait"
+                errors: list[str] = []
+
+            class _NonWait:
+                plan_id = "p2"
+                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                reason = "choose"
+                errors: list[str] = []
+
+            fut1: Future[object] = Future()
+            fut1.set_result(_Wait())
+            window._suggestion_future = fut1
+            window.poll_suggestion_future()
+            assert window._auto_run_wait_state_streak == 1
+
+            fut2: Future[object] = Future()
+            fut2.set_result(_Wait())
+            window._suggestion_future = fut2
+            window._auto_run_phase = "waiting_suggestion"
+            window.poll_suggestion_future()
+            assert window._auto_run_wait_state_streak == 2
+
+            # Now a non-wait/state output should reset.
+            fut3: Future[object] = Future()
+            fut3.set_result(_NonWait())
+            window._suggestion_future = fut3
+            window._auto_run_phase = "waiting_suggestion"
+            window.poll_suggestion_future()
+            assert window._auto_run_wait_state_streak == 0
+        finally:
+            window.destroy()

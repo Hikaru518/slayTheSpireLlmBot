@@ -118,6 +118,11 @@ class MainWindow(tk.Tk):
         self._auto_run_waiting_since: float | None = None
         self._auto_run_timeout_seconds: float = 60.0
         self._state_seq: int = 0
+        # Auto-run safety guard: detect potential LLM loops.
+        # If the LLM outputs WAIT/STATE actions for 3 consecutive suggestions, stop auto-run.
+        self._auto_run_wait_state_streak: int = 0
+        # Optional trace recorder (injected by gui_app.py); used for custom auto-run events.
+        self._trace_recorder: Any | None = None
         # v0.3 T5: When COMBAT suggestion returns action_list, we execute it as a queue.
         # We intentionally do NOT implement program-side stop rules; the LLM decides list length.
         # Safety guards are handled by ready/in_game/scene gating.
@@ -226,6 +231,10 @@ class MainWindow(tk.Tk):
                 can_use=bool(self._last_suggested_action),
             )
 
+    def set_trace_recorder(self, trace: Any | None) -> None:
+        """Set trace recorder for custom UI/auto-run events (best-effort)."""
+        self._trace_recorder = trace
+
     def set_current_state(self, state: dict[str, Any] | None) -> None:
         """Update the current state (called by gui_app.py on state updates)."""
         self._current_state = state
@@ -293,6 +302,7 @@ class MainWindow(tk.Tk):
             self._auto_run_pending_commands = []
             self._auto_run_deck_summary_retry_pending = False
             self._auto_run_deck_summary_retry_used = False
+            self._auto_run_wait_state_streak = 0
             self._llm_panel.set_status(
                 status_text="Auto-run: ON",
                 status_kind="ok",
@@ -307,6 +317,7 @@ class MainWindow(tk.Tk):
             self._auto_run_pending_commands = []
             self._auto_run_deck_summary_retry_pending = False
             self._auto_run_deck_summary_retry_used = False
+            self._auto_run_wait_state_streak = 0
             # Restore normal panel status based on current state (without synthesizing a new state).
             if self._current_state is None:
                 self._llm_panel.set_status(
@@ -361,6 +372,7 @@ class MainWindow(tk.Tk):
         self._auto_run_pending_commands = []
         self._auto_run_deck_summary_retry_pending = False
         self._auto_run_deck_summary_retry_used = False
+        self._auto_run_wait_state_streak = 0
 
         # Best-effort cancel any in-flight generation.
         try:
@@ -1051,33 +1063,100 @@ class MainWindow(tk.Tk):
 
                             if not acts:
                                 self._auto_run_phase = "idle"
-                            elif is_combat:
-                                self._auto_run_pending_commands = list(acts)
-                                self._auto_run_send_next_pending_command()
+                                self._auto_run_wait_state_streak = 0
                             else:
-                                # Non-COMBAT: send only the first action.
-                                self._auto_run_pending_commands = []
-                                if self._current_state is None:
-                                    self._auto_run_phase = "idle"
-                                    return
-                                cmd = self._action_obj_to_command(self._current_state, acts[0])
-                                if not cmd:
-                                    self._auto_run_phase = "idle"
-                                    return
-                                self._auto_run_pending_commands = []
+                                # Auto-run loop guard: if LLM repeatedly outputs WAIT/STATE,
+                                # assume it is stuck and stop auto-run.
                                 try:
-                                    self.command_input.send_command_text(cmd)
-                                    self._auto_run_phase = "waiting_next_state"
-                                    self._auto_run_waiting_since = time.time()
-                                    self._llm_panel.set_status(
-                                        status_text="Auto-run: waiting for next state...",
-                                        status_kind="loading",
-                                        can_refresh=False,
-                                        can_use=False,
-                                        action=cmd,
+                                    has_wait_or_state = any(
+                                        str(a.get("type", "")).strip().upper() in ("WAIT", "STATE")
+                                        for a in acts
+                                        if isinstance(a, dict)
                                     )
-                                except Exception as e:
-                                    self._stop_auto_run(f"Failed to send command: {e}")
+                                except Exception:
+                                    has_wait_or_state = False
+
+                                if has_wait_or_state:
+                                    self._auto_run_wait_state_streak += 1
+                                else:
+                                    self._auto_run_wait_state_streak = 0
+
+                                if self._auto_run_wait_state_streak >= 3:
+                                    scene = self._infer_scene_type_for_history(self._current_state)
+                                    plan_id = getattr(result, "plan_id", None)
+                                    msg = (
+                                        "Auto-run stopped: detected potential LLM infinite loop. "
+                                        "LLM output contained WAIT/STATE actions for 3 consecutive suggestions."
+                                    )
+                                    logger.error(
+                                        "%s scene=%s plan_id=%s streak=%d",
+                                        msg,
+                                        scene,
+                                        plan_id,
+                                        self._auto_run_wait_state_streak,
+                                    )
+                                    # Trace event (best-effort).
+                                    try:
+                                        tr = self._trace_recorder
+                                        if tr is not None:
+                                            tr.record_event(
+                                                type="autorun_stuck_detected",
+                                                scene=scene,
+                                                plan_id=str(plan_id) if isinstance(plan_id, str) else None,
+                                                payload={
+                                                    "streak": self._auto_run_wait_state_streak,
+                                                    "kinds": ["WAIT", "STATE"],
+                                                    "message": msg,
+                                                },
+                                            )
+                                    except Exception:
+                                        pass
+
+                                    # Stop auto-run and surface as an error in UI.
+                                    self._stop_auto_run(msg)
+                                    try:
+                                        self._llm_panel.set_status(
+                                            status_text="Auto-run: ERROR (stuck detected)",
+                                            status_kind="error",
+                                            can_refresh=self._suggestion_generator is not None
+                                            and self._current_state is not None,
+                                            can_use=bool(self._last_suggested_action),
+                                            reason=msg,
+                                        )
+                                    except Exception:
+                                        pass
+                                    return
+                                if is_combat:
+                                    self._auto_run_pending_commands = list(acts)
+                                    self._auto_run_send_next_pending_command()
+                                else:
+                                    # Non-COMBAT: send only the first action.
+                                    self._auto_run_pending_commands = []
+                                    if self._current_state is None:
+                                        self._auto_run_phase = "idle"
+                                        return
+                                    cmd = self._action_obj_to_command(
+                                        self._current_state, acts[0]
+                                    )
+                                    if not cmd:
+                                        self._auto_run_phase = "idle"
+                                        return
+                                    self._auto_run_pending_commands = []
+                                    try:
+                                        self.command_input.send_command_text(cmd)
+                                        self._auto_run_phase = "waiting_next_state"
+                                        self._auto_run_waiting_since = time.time()
+                                        self._llm_panel.set_status(
+                                            status_text="Auto-run: waiting for next state...",
+                                            status_kind="loading",
+                                            can_refresh=False,
+                                            can_use=False,
+                                            action=cmd,
+                                        )
+                                    except Exception as e:
+                                        self._stop_auto_run(
+                                            f"Failed to send command: {e}"
+                                        )
                 except Exception as e:
                     if self._auto_run_enabled:
                         self._stop_auto_run(f"LLM error: {e}")
