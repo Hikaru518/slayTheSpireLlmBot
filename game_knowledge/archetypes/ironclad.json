@@ -1,4 +1,5 @@
 {
+    "summary": "This is a summary of the typical deck building strategy for the Ironclad. ",
     "high_defense_deck": {
         "description": "High Defense Deck: Build and retain Block over multiple turns (often via Barricade/Entrench), then convert defense into damage with Body Slam/Juggernaut while reducing incoming damage with tools like Disarm and Weak.",
         "key_cards": [

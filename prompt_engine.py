@@ -132,6 +132,7 @@ _COMBAT_PROTOCOL_CACHE: str | None = None
 _MAP_PROTOCOL_CACHE: str | None = None
 _GRID_PROTOCOL_CACHE: str | None = None
 _SHOP_SCREEN_PROTOCOL_CACHE: str | None = None
+_STATE_SPEC_CACHE: str | None = None
 
 
 def _project_root() -> Path:
@@ -358,6 +359,47 @@ def _load_shop_screen_protocol_block() -> str:
     return _SHOP_SCREEN_PROTOCOL_CACHE
 
 
+def _load_state_spec_block() -> str:
+    """Load and cache CommunicationMod general state spec reference text.
+
+    Used as a fallback for scenes without a dedicated spec file.
+    """
+    global _STATE_SPEC_CACHE
+    if isinstance(_STATE_SPEC_CACHE, str):
+        return _STATE_SPEC_CACHE
+
+    rel = "game_knowledge/communication_mod_protocal/STATE_SPEC.md"
+    p = (
+        _project_root()
+        / "game_knowledge"
+        / "communication_mod_protocal"
+        / "STATE_SPEC.md"
+    )
+    if not p.exists():
+        _STATE_SPEC_CACHE = "\n".join(
+            [
+                "=== STATE SPEC (REFERENCE; quoted) ===",
+                f"NOTE: state spec file not found: {rel}",
+            ]
+        ).strip()
+        return _STATE_SPEC_CACHE
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    _STATE_SPEC_CACHE = "\n".join(
+        [
+            "=== STATE SPEC (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    return _STATE_SPEC_CACHE
+
+
 def _safe_str(v: Any, default: str = "N/A") -> str:
     if v is None:
         return default
@@ -541,11 +583,13 @@ class PromptEngine:
         self._map_protocol_block = _load_map_protocol_block()
         self._grid_protocol_block = _load_grid_protocol_block()
         self._shop_screen_protocol_block = _load_shop_screen_protocol_block()
+        self._state_spec_block = _load_state_spec_block()
 
         # Prompt templates (runtime, file-based). Fallback to hardcoded strings if missing.
         # NOTE: runtime templates live under repository root `prompts/` (docs/ is reserved for design docs).
         # IMPORTANT: anchor to project root; do NOT rely on process cwd.
         self._template_loader = PromptTemplateLoader(_project_root() / "prompts")
+        self._template_v04: str | None = None
         self._shared_static_template: str | None = None
         self._combat_static_template: str | None = None
         self._combat_history_template: str | None = None
@@ -555,6 +599,13 @@ class PromptEngine:
         self._map_static_template: str | None = None
         self._grid_static_template: str | None = None
         self._shop_screen_static_template: str | None = None
+        self._scene_static_cache: dict[str, str] = {}
+        try:
+            self._template_v04 = self._template_loader.load_expanded(
+                "template_v0.4.md"
+            ).strip()
+        except Exception:
+            self._template_v04 = None
         try:
             self._shared_static_template = self._template_loader.load_expanded(
                 "shared/static_instructions.md"
@@ -634,14 +685,179 @@ class PromptEngine:
                 `relevant_knowledge`, it will be used directly; otherwise we format the dict.
         """
         st = _norm_scene_type(scene_type)
-        renderer = self._renderers.get(st, self._render_generic)
-        prompt = renderer(state, knowledge, runtime or {})
+        # Keep DECK_SUMMARY on its dedicated prompt for now (different output contract).
+        if st == "DECK_SUMMARY":
+            prompt = self._render_deck_summary(state, knowledge, runtime or {})
+        else:
+            prompt = self._render_v04(st, state, knowledge, runtime or {})
         _enforce_prompt_token_limit(prompt, max_tokens=self._prompt_max_tokens)
         return prompt
 
     # ============================================================================
     # Shared helper methods
     # ============================================================================
+
+    def _get_scene_goal(self, scene_type: str) -> str:
+        st = _norm_scene_type(scene_type)
+        # Keep goals short; detailed rules live in scene_static_instructions.
+        goals = {
+            "COMBAT": "Win the combat. Prioritize survival and legality.",
+            "MAP": "Choose the best next node/path.",
+            "GRID": "Select the correct option(s) and confirm if needed.",
+            "SHOP_SCREEN": "Buy strong items within gold, or leave.",
+            "CARD_REWARD": "Pick the best card reward or skip/proceed.",
+            "COMBAT_REWARD": "Pick rewards and proceed.",
+            "EVENT": "Choose the best event option and proceed.",
+            "CHEST": "Open chest and choose best reward.",
+            "SHOP_ROOM": "Enter shop flow or proceed as appropriate.",
+            "REST": "Choose the best campfire action.",
+            "BOSS_REWARD": "Choose the best boss relic reward.",
+            "HAND_SELECT": "Select required card(s) from hand.",
+            "GAME_OVER": "Proceed/confirm to finish.",
+            "COMPLETE": "Proceed to the next screen.",
+            "NONE": "Wait until a real screen is available.",
+        }
+        return goals.get(st, "Choose the most appropriate next action.")
+
+    def _load_scene_static_instructions(self, scene_type: str) -> str:
+        st = _norm_scene_type(scene_type)
+        cached = self._scene_static_cache.get(st)
+        if isinstance(cached, str) and cached.strip():
+            return cached
+
+        rel = f"{st.lower()}/static_instructions.md"
+        try:
+            text = self._template_loader.load_expanded(rel).strip()
+        except Exception:
+            text = "\n".join(
+                [
+                    f"=== {st} SCENE INSTRUCTIONS (stub) ===",
+                    f"Scene: {st}",
+                    "Goal: choose a valid next action based on available_commands.",
+                    "If required information is missing or inconsistent, output WAIT and set reason to start with 'ERROR:'.",
+                ]
+            ).strip()
+        self._scene_static_cache[st] = text
+        return text
+
+    def _get_state_spec_for_scene(self, scene_type: str) -> str:
+        st = _norm_scene_type(scene_type)
+        if st == "COMBAT":
+            return self._combat_protocol_block
+        if st == "MAP":
+            return self._map_protocol_block
+        if st == "GRID":
+            return self._grid_protocol_block
+        if st == "SHOP_SCREEN":
+            return self._shop_screen_protocol_block
+        return self._state_spec_block
+
+    def _render_v04(
+        self,
+        scene_type: str,
+        state: dict[str, Any],
+        knowledge: dict[str, Any],
+        runtime: dict[str, Any],
+    ) -> str:
+        """Render prompt using the v0.4 unified template."""
+        tpl = self._template_v04
+        if not isinstance(tpl, str) or not tpl.strip():
+            # Fallback: keep old renderer behavior if template missing.
+            renderer = self._renderers.get(scene_type, self._render_generic)
+            return renderer(state, knowledge, runtime)
+
+        state = _safe_dict(state)
+        gs = _safe_dict(state.get("game_state"))
+
+        # Pretty state JSON
+        try:
+            state_json = json.dumps(state, indent=2, sort_keys=True, ensure_ascii=False)
+        except Exception:
+            state_json = _as_json(state)
+
+        # Knowledge vars (best-effort)
+        knowledge = _safe_dict(knowledge)
+        relevant_knowledge = ""
+        rk = knowledge.get("relevant_knowledge")
+        if isinstance(rk, str) and rk.strip():
+            relevant_knowledge = rk.strip()
+        character_knowledge = ""
+        ck = knowledge.get("character_knowledge")
+        if isinstance(ck, str) and ck.strip():
+            character_knowledge = ck.strip()
+        combat_knowledge_json = ""
+        ckj = knowledge.get("combat_knowledge_json")
+        if isinstance(ckj, str) and ckj.strip():
+            combat_knowledge_json = ckj.strip()
+        elif isinstance(ckj, dict):
+            try:
+                combat_knowledge_json = json.dumps(
+                    ckj, ensure_ascii=False, indent=2, sort_keys=True
+                )
+            except Exception:
+                combat_knowledge_json = _as_json(ckj)
+
+        # Memory vars (best-effort)
+        map_summary_txt = ""
+        rt_ms = runtime.get("map_summary")
+        if isinstance(rt_ms, str) and rt_ms.strip():
+            map_summary_txt = rt_ms.strip()
+        elif isinstance(rt_ms, dict) and rt_ms:
+            try:
+                map_summary_txt = json.dumps(
+                    rt_ms, ensure_ascii=False, indent=2, sort_keys=True
+                ).strip()
+            except Exception:
+                map_summary_txt = _as_json(rt_ms)
+        else:
+            try:
+                ms = build_map_summary(gs)
+                map_summary_txt = _as_json(ms)
+            except Exception:
+                map_summary_txt = ""
+
+        deck_summary_txt = ""
+        if isinstance(runtime.get("deck_summary"), str):
+            deck_summary_txt = str(runtime.get("deck_summary") or "").strip()
+
+        deck_change_notes_txt = ""
+        if isinstance(runtime.get("deck_change_notes"), str):
+            deck_change_notes_txt = str(runtime.get("deck_change_notes") or "").strip()
+
+        room_history_txt = ""
+        rh = runtime.get("room_history")
+        if isinstance(rh, str):
+            room_history_txt = rh.strip()
+        elif isinstance(rh, list):
+            room_history_txt = _as_json(rh)
+
+        last_plan_txt = ""
+        lp = runtime.get("last_plan")
+        if isinstance(lp, str):
+            last_plan_txt = lp.strip()
+
+        scene_name = scene_type
+        scene_goal = self._get_scene_goal(scene_type)
+        room_type = _safe_str(gs.get("room_type"))
+
+        vars = {
+            "scene_static_instructions": self._load_scene_static_instructions(scene_type),
+            "relevant_knowledge": relevant_knowledge,
+            "character_knowledge": character_knowledge,
+            "combat_knowledge_json": combat_knowledge_json,
+            "map_summary": map_summary_txt,
+            "deck_summary": deck_summary_txt,
+            "deck_change_notes": deck_change_notes_txt,
+            "room_history": room_history_txt,
+            "last_plan": last_plan_txt,
+            "state_json": state_json,
+            "state_spec": self._get_state_spec_for_scene(scene_type),
+            "scene_name": scene_name,
+            "scene_goal": scene_goal,
+            "room_type": room_type,
+        }
+
+        return self._template_loader.render_text(tpl, vars=vars).strip() + "\n"
 
     def _get_static_instructions(self) -> str:
         """Get the static instruction block (KV-cache friendly, shared across scenes)."""

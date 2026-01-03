@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
+import json
 import logging
 import threading
 import time
@@ -23,6 +24,7 @@ import uuid
 from knowledge_base import KnowledgeBase
 from config import LLMRoutingConfig
 from llm_client import create_llm_client, extract_first_json_object, strip_code_fences
+from map_summary import build_map_summary
 from state_store import extract_prompt_entities
 from turn_history import TurnHistoryBuffer
 from transport import send_command
@@ -32,25 +34,26 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class SuggestionResultV03:
-    """v0.3 parsed suggestion result (strict JSON).
+class SuggestionResultV04:
+    """v0.4 parsed suggestion result (strict JSON).
 
-    Schema (as requested):
-      {"action_list": [...], "reason": "..."}
+    Schema (strict):
+      {"action": <ACTION_OBJECT>, "reason": "<string>", "plan": "<string>"}
 
     Notes:
     - `errors` is internal but used for UI gating and traceability.
     - When `errors` is non-empty, callers must not auto-execute commands.
     """
 
-    action_list: list[dict[str, Any]]
+    action: dict[str, Any]
     reason: str
+    plan: str
     errors: list[str]
     # Optional memory payload returned by LLM (e.g. {"deck_summary": "..."}).
     memory: dict[str, Any] | None = None
     # Trace plan_id for this generation (best-effort; used by UI/autorun diagnostics).
     plan_id: str | None = None
-    format: str = "instruction_list_v0_3_obj"
+    format: str = "action_plan_v0_4_obj"
 
 
 @dataclass
@@ -148,40 +151,40 @@ class ShopFlowHistoryBuffer:
         return list(self._entries)
 
 
-def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
-    """Strict JSON parser for v0.3 InstructionList.
+def _parse_action_reason_plan_strict_json(raw_text: str) -> SuggestionResultV04:
+    """Strict JSON parser for v0.4 single-action output.
 
-    Expected shape:
-      {"action_list": [<action_object>, ...], "reason": "<string>"}
+    Expected shape (strict):
+      {"action": <action_object>, "reason": "<string>", "plan": "<string>"}
     """
     errors: list[str] = []
     cleaned = strip_code_fences(raw_text or "")
 
     obj = extract_first_json_object(cleaned)
     if obj is None:
-        return SuggestionResultV03(
-            action_list=[],
+        return SuggestionResultV04(
+            action={},
             reason="",
+            plan="",
             errors=["LLM output is not a JSON object (strict mode)."],
         )
 
-    if "action_list" not in obj:
-        errors.append("Missing required field: action_list")
-    if "reason" not in obj:
-        errors.append("Missing required field: reason")
+    # Strict top-level keys.
+    if set(obj.keys()) != {"action", "reason", "plan"}:
+        errors.append(
+            "Top-level keys must be exactly ['action','reason','plan'], "
+            f"got: {sorted(obj.keys())}"
+        )
 
-    action_list_raw = obj.get("action_list")
+    action_raw = obj.get("action")
     reason_raw = obj.get("reason")
+    plan_raw = obj.get("plan")
 
-    action_list: list[dict[str, Any]] = []
-    if isinstance(action_list_raw, list):
-        for i, x in enumerate(action_list_raw):
-            if not isinstance(x, dict):
-                errors.append(f"action_list[{i}] must be an object")
-                continue
-            action_list.append(dict(x))
+    action: dict[str, Any] = {}
+    if isinstance(action_raw, dict):
+        action = dict(action_raw)
     else:
-        errors.append("action_list must be a list of objects")
+        errors.append("action must be an object")
 
     reason = ""
     if isinstance(reason_raw, str):
@@ -189,11 +192,21 @@ def _parse_action_list_reason_strict_json(raw_text: str) -> SuggestionResultV03:
     else:
         errors.append("reason must be a string")
 
+    plan = ""
+    if isinstance(plan_raw, str):
+        plan = plan_raw.strip()
+    else:
+        errors.append("plan must be a string")
+
     memory = obj.get("memory")
     memory_dict = dict(memory) if isinstance(memory, dict) else None
 
-    return SuggestionResultV03(
-        action_list=action_list, reason=reason, errors=errors, memory=memory_dict
+    return SuggestionResultV04(
+        action=action,
+        reason=reason,
+        plan=plan,
+        errors=errors,
+        memory=memory_dict,
     )
 
 
@@ -773,6 +786,114 @@ def _combat_entities_for_knowledge(
     return _dedup_preserve_case(hand_names), _dedup_preserve_case(power_names)
 
 
+def _extract_relic_names(state: dict[str, Any]) -> list[str]:
+    gs = _safe_dict(state.get("game_state"))
+    relics = _safe_list(gs.get("relics"))
+    out: list[str] = []
+    for r in relics:
+        if isinstance(r, dict):
+            n = r.get("name")
+            if isinstance(n, str) and n.strip():
+                out.append(n.strip())
+    return _dedup_preserve_case(out)
+
+
+def _extract_potion_names(state: dict[str, Any]) -> list[str]:
+    gs = _safe_dict(state.get("game_state"))
+    potions = _safe_list(gs.get("potions"))
+    out: list[str] = []
+    for p in potions:
+        if not isinstance(p, dict):
+            continue
+        pid = p.get("id")
+        # Exclude empty slot markers.
+        if isinstance(pid, str) and pid.strip().lower() == "potion slot":
+            continue
+        n = p.get("name")
+        if not isinstance(n, str) or not n.strip():
+            continue
+        if n.strip().lower() in ("potion slot", "药水栏"):
+            continue
+        out.append(n.strip())
+    return _dedup_preserve_case(out)
+
+
+def _pretty_json_text(obj: Any, *, max_chars: int = 12000) -> str:
+    """Pretty JSON string for prompt injection (best-effort, bounded)."""
+    if obj is None:
+        return ""
+    try:
+        txt = json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True)
+    except Exception:
+        txt = str(obj)
+    txt = txt.strip()
+    if isinstance(max_chars, int) and max_chars > 0 and len(txt) > max_chars:
+        return txt[:max_chars] + "\n...(truncated)..."
+    return txt
+
+
+def _build_v04_knowledge_payload(
+    kb: KnowledgeBase | None, *, scene_type: str, state: dict[str, Any]
+) -> dict[str, Any]:
+    """Build v0.4 knowledge payload with split blocks:
+
+    - relevant_knowledge (text): all scenes, including COMBAT
+    - character_knowledge (text): all scenes (archetype JSON pretty text)
+    - combat_knowledge_json (dict): COMBAT only
+    """
+    if kb is None:
+        return {}
+
+    gs = _safe_dict(state.get("game_state"))
+    character = gs.get("class") if isinstance(gs.get("class"), str) else None
+
+    relevant_text = ""
+    character_text = ""
+    combat_json: dict[str, Any] | None = None
+
+    st = str(scene_type or "").strip().upper()
+    if st == "COMBAT":
+        hand_cards, power_names = _combat_entities_for_knowledge(state)
+        relic_names = _extract_relic_names(state)
+        potion_names = _extract_potion_names(state)
+        relevant_text = str(
+            kb.build_relevant_knowledge(
+                character=None,
+                cards=hand_cards,
+                powers=power_names,
+                relics=relic_names,
+                potions=potion_names,
+            ).get("relevant_knowledge", "")
+            or ""
+        ).strip()
+        combat_json = _build_combat_knowledge_payload(kb, state)
+    else:
+        entities = extract_prompt_entities(state)
+        relevant_text = str(
+            kb.build_relevant_knowledge(
+                character=None,
+                cards=entities.get("cards") if isinstance(entities.get("cards"), list) else None,
+                powers=entities.get("powers") if isinstance(entities.get("powers"), list) else None,
+                relics=entities.get("relics") if isinstance(entities.get("relics"), list) else None,
+                potions=entities.get("potions") if isinstance(entities.get("potions"), list) else None,
+            ).get("relevant_knowledge", "")
+            or ""
+        ).strip()
+
+    if character:
+        arch = kb.query_archetype(character)
+        if isinstance(arch, dict) and arch:
+            character_text = _pretty_json_text(arch)
+
+    payload: dict[str, Any] = {
+        "relevant_knowledge": relevant_text,
+        "character_knowledge": character_text,
+    }
+    if st == "COMBAT":
+        payload["combat_knowledge_json"] = combat_json or {}
+    return payload
+
+
 def _build_combat_knowledge_payload(
     kb: KnowledgeBase, state: dict[str, Any]
 ) -> dict[str, Any]:
@@ -832,7 +953,7 @@ class SuggestionGenerator:
             max_workers=1, thread_name_prefix="llm_suggestion"
         )
         self._lock = threading.Lock()
-        self._current_future: Future[SuggestionResultV03] | None = None
+        self._current_future: Future[SuggestionResultV04] | None = None
         self._generation_id = 0
         self._last_submit_ts = 0.0
 
@@ -855,6 +976,17 @@ class SuggestionGenerator:
 
         # T6: Intent validation retry state
         self._intent_validation_failed: bool = False
+
+        # v0.4: Room history + last_plan (unified, across scenes).
+        self._room_history_max_entries: int = 10
+        self._room_history: deque[dict[str, Any]] = deque()
+        self._room_key: tuple[Any, Any, Any] | None = None
+        self._last_plan: str = ""
+
+        # v0.4: Map summary global memory (persisted; refreshed on floor/act change).
+        self._map_summary: dict[str, Any] | None = None
+        self._map_summary_floor: int | None = None
+        self._map_summary_act: int | None = None
 
         # T2: per-effective-config LLM client cache
         self._client_cache: dict[
@@ -925,36 +1057,9 @@ class SuggestionGenerator:
             game_state = _safe_dict(state.get("game_state"))
             scene_type = _infer_scene_type(game_state)
 
-            knowledge_payload: dict[str, Any] = {}
-            if self.knowledge_base is not None:
-                if scene_type == "COMBAT":
-                    knowledge_payload = _build_combat_knowledge_payload(
-                        self.knowledge_base, state
-                    )
-                else:
-                    entities = extract_prompt_entities(state)
-                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
-                        character=(
-                            entities.get("character")
-                            if isinstance(entities.get("character"), str)
-                            else None
-                        ),
-                        cards=(
-                            entities.get("cards")
-                            if isinstance(entities.get("cards"), list)
-                            else None
-                        ),
-                        relics=(
-                            entities.get("relics")
-                            if isinstance(entities.get("relics"), list)
-                            else None
-                        ),
-                        potions=(
-                            entities.get("potions")
-                            if isinstance(entities.get("potions"), list)
-                            else None
-                        ),
-                    )
+            knowledge_payload = _build_v04_knowledge_payload(
+                self.knowledge_base, scene_type=scene_type, state=state
+            )
 
             runtime: dict[str, Any] = {}
             with self._lock:
@@ -965,6 +1070,10 @@ class SuggestionGenerator:
 
                 # Deck summary tracking (all scenes).
                 self._update_deck_summary_state_locked(scene_type=scene_type, state=state)
+                # Map summary global memory (all scenes).
+                self._update_map_summary_state_locked(state=state)
+                # Map summary global memory (all scenes).
+                self._update_map_summary_state_locked(state=state)
 
                 if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
@@ -986,6 +1095,11 @@ class SuggestionGenerator:
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
                 if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
                     runtime["deck_change_notes"] = self._deck_change_notes.strip()
+                runtime["map_summary"] = self._map_summary_to_text(self._map_summary)
+
+                # v0.4 memory injection
+                runtime["room_history"] = list(self._room_history)
+                runtime["last_plan"] = self._last_plan
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -1046,6 +1160,16 @@ class SuggestionGenerator:
                 out_lines.append("key_cards: " + ", ".join(cards[:5]))
         return "\n".join(out_lines).strip()
 
+    @staticmethod
+    def _map_summary_to_text(map_summary: dict[str, Any] | None) -> str:
+        """Render persisted map_summary object to pretty JSON for prompt injection."""
+        if not isinstance(map_summary, dict) or not map_summary:
+            return ""
+        try:
+            return json.dumps(map_summary, ensure_ascii=False, indent=2, sort_keys=True).strip()
+        except Exception:
+            return str(map_summary).strip()
+
     def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
         if not isinstance(state, dict):
             return False, "state is not a dict"
@@ -1103,7 +1227,7 @@ class SuggestionGenerator:
 
     def request_suggestion(
         self, state: dict[str, Any]
-    ) -> Future[SuggestionResultV03] | None:
+    ) -> Future[SuggestionResultV04] | None:
         """Request an async suggestion for the given state.
 
         - If trigger conditions fail, returns None (no task submitted).
@@ -1192,7 +1316,7 @@ class SuggestionGenerator:
             except Exception:
                 pass
 
-        fut: Future[SuggestionResultV03] = self._executor.submit(
+        fut: Future[SuggestionResultV04] = self._executor.submit(
             self._run_generation, gen_id, scene_type, state
         )
 
@@ -1333,13 +1457,14 @@ class SuggestionGenerator:
 
     def _run_generation(
         self, gen_id: int, scene_type: str, state: dict[str, Any]
-    ) -> SuggestionResultV03:
+    ) -> SuggestionResultV04:
         # If a newer generation was requested, ignore this result.
         with self._lock:
             if gen_id != self._generation_id:
-                return SuggestionResultV03(
-                    action_list=[],
+                return SuggestionResultV04(
+                    action={},
                     reason="Cancelled due to newer state.",
+                    plan="",
                     errors=["cancelled"],
                 )
 
@@ -1389,36 +1514,9 @@ class SuggestionGenerator:
                     ),
                 )
 
-            knowledge_payload: dict[str, Any] = {}
-            if self.knowledge_base is not None:
-                if scene_type == "COMBAT":
-                    knowledge_payload = _build_combat_knowledge_payload(
-                        self.knowledge_base, state
-                    )
-                else:
-                    entities = extract_prompt_entities(state)
-                    knowledge_payload = self.knowledge_base.build_relevant_knowledge(
-                        character=(
-                            entities.get("character")
-                            if isinstance(entities.get("character"), str)
-                            else None
-                        ),
-                        cards=(
-                            entities.get("cards")
-                            if isinstance(entities.get("cards"), list)
-                            else None
-                        ),
-                        relics=(
-                            entities.get("relics")
-                            if isinstance(entities.get("relics"), list)
-                            else None
-                        ),
-                        potions=(
-                            entities.get("potions")
-                            if isinstance(entities.get("potions"), list)
-                            else None
-                        ),
-                    )
+            knowledge_payload = _build_v04_knowledge_payload(
+                self.knowledge_base, scene_type=scene_type, state=state
+            )
 
             runtime: dict[str, Any] = {}
             with self._lock:
@@ -1448,6 +1546,7 @@ class SuggestionGenerator:
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
                 if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
                     runtime["deck_change_notes"] = self._deck_change_notes.strip()
+                runtime["map_summary"] = self._map_summary_to_text(self._map_summary)
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -1509,15 +1608,17 @@ class SuggestionGenerator:
                     scene=scene_type,
                     plan_id=plan_id,
                     payload={
-                        "format": "instruction_list_v0_3_obj",
-                        "action_list": [],
+                        "format": "action_plan_v0_4_obj",
+                        "action": {},
                         "reason": f"Suggestion generation failed: {e}",
+                        "plan": "",
                         "errors": [str(e)],
                     },
                 )
-            return SuggestionResultV03(
-                action_list=[],
+            return SuggestionResultV04(
+                action={},
                 reason=f"Suggestion generation failed: {e}",
+                plan="",
                 errors=[str(e)],
                 plan_id=plan_id,
             )
@@ -1525,22 +1626,23 @@ class SuggestionGenerator:
         # Final guard: if stale, ignore result.
         with self._lock:
             if gen_id != self._generation_id:
-                return SuggestionResultV03(
-                    action_list=[],
+                return SuggestionResultV04(
+                    action={},
                     reason="Cancelled due to newer state.",
+                    plan="",
                     errors=["cancelled"],
                     plan_id=None,
                 )
 
-        # v0.3 strict JSON parse:
+        # v0.4 strict JSON parse:
         # Prefer content_text (final output) over full raw (reasoning+content).
         raw_text = raw_holder.get("raw", "")
         content_text = content_holder.get("content", "")
 
-        parsed = _parse_action_list_reason_strict_json(content_text or "")
+        parsed = _parse_action_reason_plan_strict_json(content_text or "")
         # Fallback: if content parse fails, try raw (may contain the JSON).
         if parsed.errors:
-            fallback = _parse_action_list_reason_strict_json(raw_text or "")
+            fallback = _parse_action_reason_plan_strict_json(raw_text or "")
             # Use fallback only if it reduces errors (or succeeds).
             if (not fallback.errors) or (len(fallback.errors) < len(parsed.errors)):
                 parsed = fallback
@@ -1549,9 +1651,10 @@ class SuggestionGenerator:
         if parsed.errors:
             fallback_reason = (reason or "").strip()
             if fallback_reason and not parsed.reason:
-                parsed = SuggestionResultV03(
-                    action_list=parsed.action_list,
+                parsed = SuggestionResultV04(
+                    action=parsed.action,
                     reason=fallback_reason,
+                    plan=parsed.plan,
                     errors=parsed.errors,
                     memory=parsed.memory,
                     plan_id=plan_id,
@@ -1561,34 +1664,34 @@ class SuggestionGenerator:
         available = _safe_list(state.get("available_commands"))
         allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
         validation_errors: list[str] = []
-        normalized_actions: list[dict[str, Any]] = []
-        for i, act in enumerate(parsed.action_list):
-            if not isinstance(act, dict):
-                validation_errors.append(f"action_list[{i}] must be an object")
-                continue
+        if not isinstance(parsed.action, dict) or not parsed.action:
+            validation_errors.append("action must be a non-empty object")
+        else:
             errs = _validate_action_obj(
-                action=act, scene_type=scene_type, state=state, allowed_verbs=allowed
+                action=parsed.action,
+                scene_type=scene_type,
+                state=state,
+                allowed_verbs=allowed,
             )
             if errs:
-                validation_errors.extend([f"action_list[{i}]: {e}" for e in errs])
-                continue
-            # Normalize type casing (upper) to simplify downstream handling.
-            out = dict(act)
-            out["type"] = _action_obj_type(out)
-            normalized_actions.append(out)
+                validation_errors.extend([f"action: {e}" for e in errs])
 
         if validation_errors:
-            parsed = SuggestionResultV03(
-                action_list=[],
+            parsed = SuggestionResultV04(
+                action={},
                 reason=parsed.reason,
+                plan=parsed.plan,
                 errors=(parsed.errors + validation_errors),
                 memory=parsed.memory,
                 plan_id=plan_id,
             )
         else:
-            parsed = SuggestionResultV03(
-                action_list=normalized_actions,
+            out = dict(parsed.action)
+            out["type"] = _action_obj_type(out)
+            parsed = SuggestionResultV04(
+                action=out,
                 reason=parsed.reason,
+                plan=parsed.plan,
                 errors=parsed.errors,
                 memory=parsed.memory,
                 plan_id=plan_id,
@@ -1600,8 +1703,9 @@ class SuggestionGenerator:
                 plan_id=plan_id,
                 payload={
                     "format": parsed.format,
-                    "action_list": list(parsed.action_list),
+                    "action": dict(parsed.action) if isinstance(parsed.action, dict) else {},
                     "reason": parsed.reason,
+                    "plan": parsed.plan,
                     "errors": list(parsed.errors),
                     "memory": dict(parsed.memory) if isinstance(parsed.memory, dict) else None,
                 },
@@ -1640,21 +1744,19 @@ class SuggestionGenerator:
                         self._deck_change_notes = ""
 
         # Record COMBAT-only per-turn suggestion history (same turn).
-        if scene_type == "COMBAT" and parsed.action_list and (not parsed.errors):
+        if scene_type == "COMBAT" and parsed.action and (not parsed.errors):
             with self._lock:
                 # Guard again in case generation id changed after validation.
                 if gen_id == self._generation_id:
                     self._combat_turn_history.reset_if_turn_changed(state)
-                    # Store a human-friendly summary (uuid-based PLAY avoids index drift).
-                    first = parsed.action_list[0]
                     self._combat_turn_history.append_suggestion(
-                        _action_obj_to_display(first), parsed.reason, state
+                        _action_obj_to_display(parsed.action), parsed.reason, state
                     )
 
         # Record reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
         if (
             scene_type in ("COMBAT_REWARD", "CARD_REWARD")
-            and parsed.action_list
+            and parsed.action
             and (not parsed.errors)
         ):
             with self._lock:
@@ -1662,9 +1764,8 @@ class SuggestionGenerator:
                     self._reward_flow_history.reset_if_needed(
                         scene_type=scene_type, state=state
                     )
-                    first = parsed.action_list[0]
                     self._reward_flow_history.append_suggestion(
-                        _action_obj_to_display(first), parsed.reason
+                        _action_obj_to_display(parsed.action), parsed.reason
                     )
 
         # Record shop-flow rolling history (across SHOP_ROOM <-> SHOP_SCREEN).
@@ -1674,28 +1775,45 @@ class SuggestionGenerator:
                 or str(_safe_dict(state.get("game_state")).get("room_type", "")).strip().lower()
                 == "shoproom"
             )
-            and parsed.action_list
+            and parsed.action
             and (not parsed.errors)
         ):
             with self._lock:
                 if gen_id == self._generation_id:
                     self._shop_flow_history.reset_if_needed(scene_type=scene_type, state=state)
-                    actions_display = [
-                        _action_obj_to_display(x)
-                        for x in parsed.action_list
-                        if isinstance(x, dict)
-                    ]
                     self._shop_flow_history.append_suggestion(
-                        scene=scene_type, actions=actions_display, reason=parsed.reason
+                        scene=scene_type,
+                        actions=[_action_obj_to_display(parsed.action)],
+                        reason=parsed.reason,
                     )
 
         logger.info(
-            "LLM suggestion result (scene_type=%s, gen_id=%s): action_list_len=%d errors=%d",
+            "LLM suggestion result (scene_type=%s, gen_id=%s): has_action=%s errors=%d",
             scene_type,
             gen_id,
-            len(parsed.action_list),
+            bool(parsed.action),
             len(parsed.errors),
         )
+
+        # v0.4: persist last_plan + append room_history on success
+        if parsed.action and (not parsed.errors):
+            with self._lock:
+                if gen_id == self._generation_id:
+                    gs = _safe_dict(state.get("game_state"))
+                    room_key = (gs.get("floor"), gs.get("room_type"), gs.get("room_phase"))
+                    if self._room_key is None or room_key != self._room_key:
+                        self._room_key = room_key
+                        self._room_history.clear()
+                    entry = {
+                        "scene": scene_type,
+                        "action": dict(parsed.action),
+                        "reason": parsed.reason,
+                        "plan": parsed.plan,
+                    }
+                    self._room_history.appendleft(entry)
+                    while len(self._room_history) > int(self._room_history_max_entries):
+                        self._room_history.pop()
+                    self._last_plan = parsed.plan or ""
 
         return parsed
 
@@ -1725,6 +1843,46 @@ class SuggestionGenerator:
             self._deck_summary_needs_update = True
             # Update to latest fingerprint so subsequent diffs are incremental.
             self._deck_fingerprint = fp
+
+    def _update_map_summary_state_locked(self, *, state: dict[str, Any]) -> None:
+        """Update persisted map_summary when floor/act changes (lock must be held)."""
+        gs = _safe_dict(state.get("game_state"))
+        floor = gs.get("floor")
+        act = gs.get("act")
+        if not isinstance(floor, int):
+            return
+
+        act_int: int | None = act if isinstance(act, int) else None
+        changed = (
+            self._map_summary_floor is None
+            or floor != self._map_summary_floor
+            or (
+                act_int is not None
+                and self._map_summary_act is not None
+                and act_int != self._map_summary_act
+            )
+            or (act_int is not None and self._map_summary_act is None)
+        )
+        if not changed:
+            return
+
+        try:
+            summary_obj = build_map_summary(gs)
+        except Exception as e:
+            summary_obj = {
+                "choices": {},
+                "global_warnings": [
+                    f"FAILED to compute map_summary: {type(e).__name__}: {e}"
+                ],
+            }
+
+        self._map_summary = {
+            "floor": floor,
+            "act": act_int,
+            "map_summary": summary_obj,
+        }
+        self._map_summary_floor = floor
+        self._map_summary_act = act_int
 
 
 __all__ = ["SuggestionGenerator"]

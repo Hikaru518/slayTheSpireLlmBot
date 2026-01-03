@@ -265,31 +265,6 @@ class TraceRecorder:
         """
         if not self.enabled:
             return None
-
-    def record_event(
-        self,
-        *,
-        type: str,
-        scene: str | None = None,
-        plan_id: str | None = None,
-        payload: dict[str, Any] | None = None,
-    ) -> None:
-        """Record a lightweight custom event (no blobs).
-
-        Intended for UI/auto-run/replay controller annotations that don't fit existing event types.
-        """
-        if not self.enabled:
-            return
-        t = (type or "").strip()
-        if not t:
-            return
-        try:
-            event: dict[str, Any] = {"type": t, "scene": scene, "plan_id": plan_id}
-            if isinstance(payload, dict) and payload:
-                event["payload"] = dict(payload)
-            self._append_event(event)
-        except Exception:
-            return
         try:
             with self._lock:
                 self._step_id += 1
@@ -310,6 +285,32 @@ class TraceRecorder:
             return step_id
         except Exception:
             return None
+
+    def record_event(
+        self,
+        *,
+        type: str,
+        scene: str | None = None,
+        plan_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a lightweight custom event (no blobs).
+
+        Intended for UI/auto-run/replay controller annotations that don't fit existing event types.
+        Note: This does NOT affect step_id (step_id is reserved for actual command_sent events).
+        """
+        if not self.enabled:
+            return
+        t = (type or "").strip()
+        if not t:
+            return
+        try:
+            event: dict[str, Any] = {"type": t, "scene": scene, "plan_id": plan_id}
+            if isinstance(payload, dict) and payload:
+                event["payload"] = dict(payload)
+            self._append_event(event)
+        except Exception:
+            return
 
 
 __all__ = [
