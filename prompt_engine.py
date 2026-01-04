@@ -665,7 +665,7 @@ class PromptEngine:
         self._prompt_max_tokens = (
             int(prompt_max_tokens)
             if isinstance(prompt_max_tokens, int)
-            else _parse_int_env(os.getenv("STS_PROMPT_MAX_TOKENS"), default=24000)
+            else _parse_int_env(os.getenv("STS_PROMPT_MAX_TOKENS"), default=80000)
         )
 
     def render(
@@ -841,7 +841,9 @@ class PromptEngine:
         room_type = _safe_str(gs.get("room_type"))
 
         vars = {
-            "scene_static_instructions": self._load_scene_static_instructions(scene_type),
+            "scene_static_instructions": self._load_scene_static_instructions(
+                scene_type
+            ),
             "relevant_knowledge": relevant_knowledge,
             "character_knowledge": character_knowledge,
             "combat_knowledge_json": combat_knowledge_json,
@@ -1386,7 +1388,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_combat_reward(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1415,7 +1419,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_event(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1438,7 +1444,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_chest(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1461,7 +1469,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_shop_room(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1484,7 +1494,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_rest(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1507,7 +1519,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_boss_reward(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1530,7 +1544,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_grid(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1583,7 +1599,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_game_over(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1606,7 +1624,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_complete(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1629,7 +1649,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_none(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1652,7 +1674,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_generic(
         self, state: dict[str, Any], knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1675,7 +1699,9 @@ class PromptEngine:
                 [f"- [{i}] {_safe_str(x)}" for i, x in enumerate(choice_list)]
             )
 
-        return self._build_prompt(scene_instructions, state, knowledge, extra_lines, runtime=runtime)
+        return self._build_prompt(
+            scene_instructions, state, knowledge, extra_lines, runtime=runtime
+        )
 
     def _render_deck_summary(
         self, state: dict[str, Any], _knowledge: dict[str, Any], runtime: dict[str, Any]
@@ -1736,7 +1762,8 @@ class PromptEngine:
         # Allow DECK_SUMMARY template to include the full gameplay knowledge block.
         if isinstance(static, str) and "{{var:gameplay_knowledge_block}}" in static:
             static = self._template_loader.render_text(
-                static, vars={"gameplay_knowledge_block": self._gameplay_knowledge_block}
+                static,
+                vars={"gameplay_knowledge_block": self._gameplay_knowledge_block},
             ).strip()
 
         return self._build_prompt(

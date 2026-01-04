@@ -138,6 +138,10 @@ You need to do THREE things:
 2. Give a short reason - Explain why you're taking this action
 3. Give a plan for future moves - What do you plan to do in the next few turns/steps?
 
+Some common pitfalls to remember:
+1. Check the memory to recall your plan from last turn. Then, evaluate whether the current situation still fits that plan, or if you need to make a better plan.
+
+
 ### Output Format (STRICT)
 
 Return ONLY a JSON object with exactly these keys:

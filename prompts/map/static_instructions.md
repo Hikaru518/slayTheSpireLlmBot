@@ -12,5 +12,12 @@ Strategy hints:
 - If you are low HP, prioritize reaching a Rest site.
 - Elites are high risk / high reward (relics); balance with current HP and deck power.
 
-
+**Important**
+- When making decisions, prioritize the use of the map summary 
+information. Avoid attempting to analyze or reconstruct paths 
+using the raw map nodes.
+- Complete as many Elite encounters as you can to earn relics. 
+- If you are at low health state, you can find a path to the 
+nearest REST node.
+- Avoid battles and enemies as best as possible during Act 3.
 
