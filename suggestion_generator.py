@@ -983,10 +983,11 @@ class SuggestionGenerator:
         self._room_key: tuple[Any, Any, Any] | None = None
         self._last_plan: str = ""
 
-        # v0.4: Map summary global memory (persisted; refreshed on floor/act change).
-        self._map_summary: dict[str, Any] | None = None
-        self._map_summary_floor: int | None = None
-        self._map_summary_act: int | None = None
+        # v0.4: Map summary global memory (persisted; recomputed only on MAP screens).
+        # NOTE: We purposely avoid recomputing on non-MAP screens because those states often
+        # don't include map data (map/next_nodes), which would overwrite the cache with empty output.
+        self._map_summary_obj: dict[str, Any] | None = None
+        self._map_selected: dict[str, Any] | None = None
 
         # T2: per-effective-config LLM client cache
         self._client_cache: dict[
@@ -1095,7 +1096,9 @@ class SuggestionGenerator:
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
                 if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
                     runtime["deck_change_notes"] = self._deck_change_notes.strip()
-                runtime["map_summary"] = self._map_summary_to_text(self._map_summary)
+                runtime["map_summary"] = self._map_summary_to_text(
+                    self._build_map_summary_wrapper(state=state)
+                )
 
                 # v0.4 memory injection
                 runtime["room_history"] = list(self._room_history)
@@ -1162,13 +1165,37 @@ class SuggestionGenerator:
 
     @staticmethod
     def _map_summary_to_text(map_summary: dict[str, Any] | None) -> str:
-        """Render persisted map_summary object to pretty JSON for prompt injection."""
+        """Render a map_summary wrapper object to pretty JSON for prompt injection."""
         if not isinstance(map_summary, dict) or not map_summary:
             return ""
         try:
             return json.dumps(map_summary, ensure_ascii=False, indent=2, sort_keys=True).strip()
         except Exception:
             return str(map_summary).strip()
+
+    def _build_map_summary_wrapper(self, *, state: dict[str, Any]) -> dict[str, Any]:
+        """Build the injected map_summary wrapper using current floor/act metadata.
+
+        Wrapper shape:
+          {"floor": <current_floor>, "act": <current_act|null>, "map_summary": {"selected_choice_summary": <dict>}}
+        """
+        gs = _safe_dict(state.get("game_state"))
+        floor = gs.get("floor")
+        act = gs.get("act")
+        floor_int: int | None = floor if isinstance(floor, int) else None
+        act_int: int | None = act if isinstance(act, int) else None
+
+        selected_choice_summary: dict[str, Any] = {}
+        if isinstance(self._map_selected, dict):
+            scs = self._map_selected.get("selected_choice_summary")
+            if isinstance(scs, dict) and scs:
+                selected_choice_summary = dict(scs)
+
+        return {
+            "floor": floor_int,
+            "act": act_int,
+            "map_summary": {"selected_choice_summary": selected_choice_summary},
+        }
 
     def _should_trigger(self, state: dict[str, Any]) -> tuple[bool, str]:
         if not isinstance(state, dict):
@@ -1546,7 +1573,9 @@ class SuggestionGenerator:
                 runtime["deck_summary_needs_update"] = bool(self._deck_summary_needs_update)
                 if isinstance(self._deck_change_notes, str) and self._deck_change_notes.strip():
                     runtime["deck_change_notes"] = self._deck_change_notes.strip()
-                runtime["map_summary"] = self._map_summary_to_text(self._map_summary)
+                runtime["map_summary"] = self._map_summary_to_text(
+                    self._build_map_summary_wrapper(state=state)
+                )
 
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
@@ -1787,6 +1816,15 @@ class SuggestionGenerator:
                         reason=parsed.reason,
                     )
 
+        # MAP: after choosing a path, write back selected path details into map_summary global memory.
+        if scene_type == "MAP" and parsed.action and (not parsed.errors):
+            if _action_obj_type(parsed.action) == "CHOOSE":
+                with self._lock:
+                    if gen_id == self._generation_id:
+                        # Ensure we computed map summary for this MAP snapshot.
+                        self._update_map_summary_state_locked(state=state)
+                        self._update_map_selected_locked(state=state, action=dict(parsed.action))
+
         logger.info(
             "LLM suggestion result (scene_type=%s, gen_id=%s): has_action=%s errors=%d",
             scene_type,
@@ -1845,44 +1883,61 @@ class SuggestionGenerator:
             self._deck_fingerprint = fp
 
     def _update_map_summary_state_locked(self, *, state: dict[str, Any]) -> None:
-        """Update persisted map_summary when floor/act changes (lock must be held)."""
+        """Recompute cached map_summary only when we are on MAP (lock must be held)."""
         gs = _safe_dict(state.get("game_state"))
-        floor = gs.get("floor")
-        act = gs.get("act")
-        if not isinstance(floor, int):
+        scene_type = _infer_scene_type(gs)
+        if scene_type != "MAP":
             return
 
-        act_int: int | None = act if isinstance(act, int) else None
-        changed = (
-            self._map_summary_floor is None
-            or floor != self._map_summary_floor
-            or (
-                act_int is not None
-                and self._map_summary_act is not None
-                and act_int != self._map_summary_act
-            )
-            or (act_int is not None and self._map_summary_act is None)
-        )
-        if not changed:
-            return
-
+        # Only MAP screen states reliably include map + next_nodes; compute here and cache.
         try:
             summary_obj = build_map_summary(gs)
         except Exception as e:
             summary_obj = {
-                "choices": {},
-                "global_warnings": [
-                    f"FAILED to compute map_summary: {type(e).__name__}: {e}"
-                ],
+                "map_summary": {
+                    "choices": {},
+                    "global_warnings": [
+                        f"FAILED to compute map_summary: {type(e).__name__}: {e}"
+                    ],
+                }
             }
 
-        self._map_summary = {
-            "floor": floor,
-            "act": act_int,
-            "map_summary": summary_obj,
-        }
-        self._map_summary_floor = floor
-        self._map_summary_act = act_int
+        # Store the raw summary output (as returned by build_map_summary).
+        self._map_summary_obj = summary_obj if isinstance(summary_obj, dict) else {"map_summary": {}}
+        # New MAP snapshot invalidates any prior selected-path info until we choose again.
+        self._map_selected = None
+
+    def _update_map_selected_locked(self, *, state: dict[str, Any], action: dict[str, Any]) -> None:
+        """After a MAP CHOOSE action, write back selected path info into global memory (lock must be held)."""
+        gs = _safe_dict(state.get("game_state"))
+        scene_type = _infer_scene_type(gs)
+        if scene_type != "MAP":
+            return
+
+        # Ensure we have a computed summary for this MAP snapshot.
+        if not (isinstance(self._map_summary_obj, dict) and self._map_summary_obj):
+            self._update_map_summary_state_locked(state=state)
+
+        choice: str | None = None
+        if isinstance(action.get("choice_index"), int):
+            idx = int(action.get("choice_index"))
+            cl = _safe_list(gs.get("choice_list"))
+            if 0 <= idx < len(cl) and isinstance(cl[idx], str) and str(cl[idx]).strip():
+                choice = str(cl[idx]).strip()
+        cn = action.get("choice_name")
+        if choice is None and isinstance(cn, str) and cn.strip():
+            choice = cn.strip()
+
+        if choice is None:
+            self._map_selected = {"selected_choice_summary": {}}
+            return
+
+        ms = self._map_summary_obj if isinstance(self._map_summary_obj, dict) else {}
+        ms2 = _safe_dict(ms.get("map_summary"))
+        choices = _safe_dict(ms2.get("choices"))
+        choice_summary = choices.get(choice) if isinstance(choices.get(choice), dict) else {}
+
+        self._map_selected = {"selected_choice_summary": choice_summary if isinstance(choice_summary, dict) else {}}
 
 
 __all__ = ["SuggestionGenerator"]

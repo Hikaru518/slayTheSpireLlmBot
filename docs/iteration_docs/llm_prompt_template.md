@@ -287,13 +287,19 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 {{var:map_summary}}
 
 <!-- Example content:
-Current Floor: 15/50 (Act 2)
-Boss: Bronze Automaton (2 fights away)
-Nearest Special Locations:
-- Elite in 1 fight (path available)
-- Shop in 2 fights (via monster path)
-- Rest Site in 1 fight (guaranteed before boss)
-Recommended: Fight Elite for relic, then rest before boss
+```json
+{
+  "floor": 15,
+  "act": 2,
+  "map_summary": {
+    "selected_choice_summary": {
+      "nearest_specials": {"rest": 2, "chest": null, "shop": 4, "elite": 3},
+      "to_boss_max_counts": {"elites": 2, "monsters": 5, "events": 2, "shops": 1, "rests": 1},
+      "warnings": []
+    }
+  }
+}
+```
 -->
 
 #### Deck Summary
@@ -586,7 +592,7 @@ Wish you success in winning the game!
 For implementation in `prompt_engine.py`, these variables should be injected:
 
 - `{{var:scene_static_instructions}}` - Scene-specific static instructions/goals (rendered from prompts/{scene}/static_instructions.md)
-- `{{var:map_summary}}` - Current map progress and nearby locations
+- `{{var:map_summary}}` - Global memory: persisted map summary JSON (wrapper includes `floor`/`act`; body includes only `selected_choice_summary`)
 - `{{var:deck_summary}}` - Deck strategy and recent changes
 - `{{var:deck_change_notes}}` - Optional notes when deck composition changed (added/removed/upgraded cards)
 - `{{var:room_history}}` - Detailed action history in current room

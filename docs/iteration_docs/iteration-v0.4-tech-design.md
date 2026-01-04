@@ -45,6 +45,14 @@ v0.4 的目标是把 prompt 与输出协议升级为统一模板，并引入跨�
 - `room_history`：统一为 JSON 列表，元素 shape：`{scene, action, reason, plan}`（最近 N 条，顺序在实现中固定）。
 - `last_plan`：上一次 LLM 输出的 plan（字符串），用于下一次提示“我们的计划是什么”。
 
+### 2.5 Global Memory：map_summary（persisted, refresh on floor change）
+- `map_summary`：作为 **global memory**（类似 `deck_summary`），在一次计算后会被缓存并在 **所有 scene** 的 prompt 中复用，用于跨场景决策（例如在 EVENT/SHOP/REST 也参考地图路径规划）。
+- **刷新规则**：当 `game_state.floor` 发生变化（或 `act` 变化）时，重新计算并更新缓存；同一 floor 内的其它 scene 复用该缓存。
+- **存储与注入 shape（按实现）**：
+  - 注入到 `{{var:map_summary}}` 的是一个 JSON 文本（pretty printed），结构为：
+    - `{"floor": <int>, "act": <int|null>, "map_summary": <build_map_summary(gs) output>}`
+  - 备注：`build_map_summary(gs)` 的输出本身可能包含 `map_summary` key，因此最终可能出现双层 `map_summary`（例如 `"map_summary": {"map_summary": {...}}`），这是当前实现的原样封装。
+
 ---
 
 ## 3. 实现策略概览（数据流）
@@ -165,6 +173,21 @@ flowchart TD
   - `prompt_engine.py`（注入 `room_history` / `last_plan`）
 - **最小验收点**：
   - 连续两轮 LLM 调用：第二轮 prompt 中能看到第一轮 `last_plan`，且 `room_history` 增加一条记录。
+
+#### V4-T5b：Global map_summary memory（跨 scene 复用）
+
+- **目标**：`map_summary` 作为 global memory 缓存下来，并在所有 scene 的 prompt 中注入 `{{var:map_summary}}`，供跨场景决策使用。
+- **实现要点**：
+  - 在首次计算后持久化保存（与 `deck_summary` 类似作为 global memory）。
+  - floor/act 变化时刷新缓存，避免跨楼层使用过期地图信息。
+  - 注入内容包含 `floor` 与 `act` 元信息，便于模型校验是否过期。
+- **影响文件（示例）**：
+  - `suggestion_generator.py`（map_summary 缓存与注入 `runtime["map_summary"]`）
+  - `prompt_engine.py`（优先使用 runtime 注入的 map_summary；缺失时才现算）
+  - tests（map_summary 跨 scene 持久化与 floor-change 刷新）
+- **最小验收点**：
+  - 在 MAP scene 计算过一次后，进入非 MAP scene（例如 EVENT）时 prompt 的 `#### Map Summary` 仍能看到同一份缓存。
+  - 当 floor 变化后，`map_summary.floor` 更新为新的 floor，并注入新的 summary。
 
 #### V4-T6：v0.4 输出解析与校验（strict）
 

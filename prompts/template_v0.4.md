@@ -83,6 +83,15 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 ### HP will become full at begging of new act.
 - Do not worry about health after a boss fight. Your health will be fully restored at the beginning of the next act.
 
+### Check Your History!
+- Remember to check your history and plan.
+- Especially when you are in the CARD_REWARD screen, make sure to check your history. Sometimes, you may see a selection page because you previously chose to skip a detail page and returned here. A common scenario is entering the CARD_REWARD page, then deciding to skip all the offered cards and not add any to your deck.
+- Another example: In the shop, if you have already finished your purchases previously, you should check your history and review your previous decisions. If you have already made your purchase decision, you should not re-enter the shop. Instead, you should use the PROCEED command.
+
+### About PROCEED COMMAND
+- WARNING: PROCEED is to go to next room. This does not mean you can see a detail page. In most cases, proceed meaning skip.
+- For example, in a card reward screen, if you see only one option but want to view all three card choices, you should use the CHOOSE command. Using the PROCEED command here will skip the card selection and take you directly to the next room.
+
 ---
 
 ## === YOUR MEMORY ===
@@ -91,6 +100,8 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 
 #### Map Summary
 {{var:map_summary}}
+
+checkpoint: one point is a checkpoint if one of the following situations exists: (1) Have more than one child nodes. (2) This node is a boss fight.
 
 #### Deck Summary
 {{var:deck_summary}}

@@ -578,7 +578,7 @@ class TestSuggestionGenerator:
         finally:
             gen.shutdown()
 
-    def test_map_summary_is_persisted_and_refreshes_on_floor_change(self) -> None:
+    def test_map_summary_is_persisted_and_recomputed_only_on_map(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
             raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
@@ -600,21 +600,24 @@ class TestSuggestionGenerator:
             assert ms1.get("floor") == 1
             assert ms1.get("act") == 1
             assert "map_summary" in ms1
+            assert ms1.get("map_summary") == {"selected_choice_summary": {}}
 
-            # Different scene on same floor should keep the persisted summary.
+            # Non-MAP scene on a new floor should NOT overwrite cached summary (but wrapper floor metadata updates).
             state2: dict[str, Any] = _base_state(screen_type="EVENT")
             state2["game_state"]["act"] = 1
-            state2["game_state"]["floor"] = 1
+            state2["game_state"]["floor"] = 2
             _ = gen.render_prompt(state2)
             _scene2, _state2, _knowledge2, runtime2 = pe.calls[-1]
             ms2 = json.loads(str(runtime2.get("map_summary") or ""))
-            assert ms2.get("floor") == 1
+            assert ms2.get("floor") == 2
             assert ms2.get("act") == 1
+            assert ms2.get("map_summary") == {"selected_choice_summary": {}}
 
-            # Floor change should refresh.
+            # Enter MAP on the new floor: should recompute now.
             state3: dict[str, Any] = _base_state(screen_type="MAP")
             state3["game_state"]["act"] = 1
             state3["game_state"]["floor"] = 2
+            state3["game_state"]["choice_list"] = ["x=1"]
             state3["game_state"]["map"] = [{"x": 1, "y": 0, "symbol": "?", "children": []}]
             state3["game_state"]["screen_state"] = {"next_nodes": [{"x": 1, "y": 0, "symbol": "?"}]}
             _ = gen.render_prompt(state3)
@@ -622,6 +625,52 @@ class TestSuggestionGenerator:
             ms3 = json.loads(str(runtime3.get("map_summary") or ""))
             assert ms3.get("floor") == 2
             assert ms3.get("act") == 1
+            assert ms3.get("map_summary") == {"selected_choice_summary": {}}
+        finally:
+            gen.shutdown()
+
+    def test_map_selected_choice_is_written_back_after_map_choose(self) -> None:
+        """After a MAP CHOOSE, map_summary should include only selected_choice_summary."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick path","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            # MAP state with a single choice.
+            map_state: dict[str, Any] = _base_state(screen_type="MAP")
+            map_state["available_commands"] = ["choose", "wait"]
+            map_state["game_state"]["act"] = 1
+            map_state["game_state"]["floor"] = 18
+            map_state["game_state"]["choice_list"] = ["x=2"]
+            map_state["game_state"]["map"] = [{"x": 2, "y": 0, "symbol": "M", "children": []}]
+            map_state["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 2, "y": 0, "symbol": "M"}]
+            }
+
+            fut = gen.request_suggestion(map_state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+            assert r.action == {"type": "CHOOSE", "choice_index": 0}
+
+            # Next non-MAP state should still carry selected_choice details in map_summary.
+            combat_state: dict[str, Any] = _base_state(screen_type="NONE")
+            combat_state["game_state"]["room_phase"] = "COMBAT"
+            combat_state["game_state"]["act"] = 1
+            combat_state["game_state"]["floor"] = 19
+            combat_state["available_commands"] = ["wait"]
+
+            _ = gen.render_prompt(combat_state)
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            ms = json.loads(str(runtime.get("map_summary") or ""))
+            assert ms.get("floor") == 19  # current floor metadata
+            inner = ms.get("map_summary") or {}
+            # Only selected_choice_summary should be present under map_summary.
+            assert set(inner.keys()) == {"selected_choice_summary"}
+            scs = inner.get("selected_choice_summary")
+            assert isinstance(scs, dict)
+            assert "nearest_specials" in scs
         finally:
             gen.shutdown()
 
