@@ -11,4 +11,9 @@ Rules (COMBAT_REWARD):
 - Use PROCEED to advance when you are done selecting (or when skipping is desired).
 - Manage potion slots (max 3): discard/use before picking up a new potion if full.
 - If required information is missing or inconsistent, output WAIT and set reason to start with "ERROR:".
+- If you see option to get gold, always choose gold first.
 
+**Important To Check History!**:
+1. Check the Room Memory (See '### Room Memory' in '=== YOUR MEMORY ===' part
+) to review your actions from last several turns. Then, evaluate whether the current situation still fits the plan, or if you need to make a better plan.
+2. In particular, if you had already decided to skip the card selection (or upgrade, or shop) in your room history, do not choose card! Choose other reward. If card is the only option, you should use the "proceed" command to enter next room. 

@@ -85,7 +85,7 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 
 ### Check Your History!
 - Remember to check your history and plan.
-- Especially when you are in the CARD_REWARD screen, make sure to check your history. Sometimes, you may see a selection page because you previously chose to skip a detail page and returned here. A common scenario is entering the CARD_REWARD page, then deciding to skip all the offered cards and not add any to your deck.
+- Especially when you are in the COMBAT_REWARD screen, make sure to check your history. Sometimes, you may see a selection page because you previously chose to skip a detail page and returned here. A common scenario is entering the COMBAT_REWARD page, then deciding to skip all the offered cards and not add any to your deck.
 - Another example: In the shop, if you have already finished your purchases previously, you should check your history and review your previous decisions. If you have already made your purchase decision, you should not re-enter the shop. Instead, you should use the PROCEED command.
 
 ### About PROCEED COMMAND
@@ -150,8 +150,9 @@ You need to do THREE things:
 3. Give a plan for future moves - What do you plan to do in the next few turns/steps?
 
 Some common pitfalls to remember:
-1. Check the memory to recall your plan from last turn. Then, evaluate whether the current situation still fits that plan, or if you need to make a better plan.
-
+1. Check the Room Memory (See '### Room Memory' in '=== YOUR MEMORY ===' part
+) to recall your plan from last turn. Then, evaluate whether the current situation still fits that plan, or if you need to make a better plan.
+2. In particular, if you had already decided to skip the upgrade(or shop) last turn, you should use the "proceed to next room" command. 
 
 ### Output Format (STRICT)
 

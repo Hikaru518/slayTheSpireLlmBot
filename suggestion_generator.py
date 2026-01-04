@@ -1577,6 +1577,10 @@ class SuggestionGenerator:
                     self._build_map_summary_wrapper(state=state)
                 )
 
+                # v0.4: Room memory injection (used by template_v0.4.md)
+                runtime["room_history"] = list(self._room_history)
+                runtime["last_plan"] = self._last_plan
+
             prompt = self.prompt_engine.render(
                 scene_type=scene_type,
                 state=state,

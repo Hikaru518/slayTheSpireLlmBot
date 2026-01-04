@@ -72,14 +72,13 @@ class LLMPanel(ttk.Frame):
         # Layout:
         # row 0: status (right)
         # row 1: action label
-        # row 2: action list (scrollable)
-        # row 3: stream viewer (thinking)
-        # row 4: reason text (scrollable)
-        # row 5: buttons
+        # row 2: stream viewer (thinking)
+        # row 3: reason text (scrollable)
+        # row 4: buttons
         self.columnconfigure(0, weight=1)
         # Prefer a larger Thinking area vs Reason (2:1).
-        self.rowconfigure(3, weight=2)
-        self.rowconfigure(4, weight=1)
+        self.rowconfigure(2, weight=2)
+        self.rowconfigure(3, weight=1)
 
         # Auto-run toggle
         self._auto_run_enabled: bool = False
@@ -103,31 +102,13 @@ class LLMPanel(ttk.Frame):
         )
         self._action_label.grid(row=1, column=0, sticky="w", pady=(4, 4))
 
-        # Action list viewer (final structured actions), displayed below the one-line action.
-        action_list_frame = ttk.LabelFrame(
-            self, text="Suggestion Action List", padding=(6, 4)
-        )
-        action_list_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 6))
-        action_list_frame.columnconfigure(0, weight=1)
-        action_list_frame.rowconfigure(0, weight=1)
-
-        self._action_list_text = tk.Text(
-            action_list_frame,
-            wrap="none",
-            height=5,
-            undo=False,
-        )
-        self._action_list_text.grid(row=0, column=0, sticky="nsew")
-        action_list_scroll_y = ttk.Scrollbar(
-            action_list_frame, orient="vertical", command=self._action_list_text.yview
-        )
-        action_list_scroll_y.grid(row=0, column=1, sticky="ns")
-        self._action_list_text.configure(yscrollcommand=action_list_scroll_y.set)
-        self._action_list_text.configure(state="disabled")
+        # v0.4+: The UI no longer displays a structured Action List panel.
+        # Keep the attribute for backward-compat with callers/tests, but it is unused.
+        self._action_list_text: tk.Text | None = None
 
         # Stream viewer (Thinking), displayed above the final parsed reason box.
         stream_frame = ttk.Frame(self)
-        stream_frame.grid(row=3, column=0, sticky="nsew", pady=(0, 6))
+        stream_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 6))
         stream_frame.columnconfigure(0, weight=1)
         stream_frame.rowconfigure(0, weight=1)
 
@@ -160,7 +141,7 @@ class LLMPanel(ttk.Frame):
         self._thinking_text.configure(state="disabled")
 
         reason_frame = ttk.Frame(self)
-        reason_frame.grid(row=4, column=0, sticky="nsew")
+        reason_frame.grid(row=3, column=0, sticky="nsew")
         reason_frame.columnconfigure(0, weight=1)
         reason_frame.rowconfigure(0, weight=1)
 
@@ -182,7 +163,7 @@ class LLMPanel(ttk.Frame):
         self._reason_text.configure(state="disabled")
 
         btn_row = ttk.Frame(self)
-        btn_row.grid(row=5, column=0, sticky="ew", pady=(6, 0))
+        btn_row.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         btn_row.columnconfigure(0, weight=1)
 
         self._auto_run_btn = ttk.Checkbutton(
@@ -214,6 +195,8 @@ class LLMPanel(ttk.Frame):
 
     def update_action_list(self, lines: list[str]) -> None:
         """Update the action list viewer (call on Tk main thread)."""
+        if self._action_list_text is None:
+            return
         if not isinstance(lines, list):
             lines = []
         text = "\n".join([str(x) for x in lines if str(x).strip()]).strip()

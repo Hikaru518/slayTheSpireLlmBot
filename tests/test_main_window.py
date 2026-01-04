@@ -118,13 +118,12 @@ class TestMainWindow:
                 "ok",
                 action_list_lines=["1. POTION use 0", "2. PLAY 2 0"],
             )
-            window._llm_panel._action_list_text.configure(state="normal")
-            try:
-                txt = window._llm_panel._action_list_text.get("1.0", "end")
-            finally:
-                window._llm_panel._action_list_text.configure(state="disabled")
-            assert "1. POTION use 0" in txt
-            assert "2. PLAY 2 0" in txt
+            # v0.4+: UI no longer shows a structured Action List panel; ensure call is safe.
+            assert window._llm_panel._action_list_text is None
+            assert (
+                window._llm_panel._action_label.cget("text")
+                == "Suggested action: PLAY 2"
+            )
         finally:
             window.destroy()
 
