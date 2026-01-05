@@ -61,6 +61,9 @@ runtime_config.json
 # Trace runs (can be large; generated at runtime)
 /trace_runs
 
+# Raw knowledge inputs (manual/reference sources; not meant to be tracked)
+/game_knowledge/raw_knowledge/
+
 # tmp files
 *.tmp
 *.bak
