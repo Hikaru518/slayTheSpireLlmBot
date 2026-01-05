@@ -398,6 +398,25 @@ def _combat_hand_index_by_uuid(state: dict[str, Any], card_uuid: str) -> int | N
     return None
 
 
+def _combat_hand_card_by_uuid(
+    state: dict[str, Any], card_uuid: str
+) -> dict[str, Any] | None:
+    """Return the hand card dict for card_uuid in current COMBAT hand (best-effort)."""
+    gs = _safe_dict(state.get("game_state"))
+    cs = _safe_dict(gs.get("combat_state"))
+    hand = _safe_list(cs.get("hand"))
+    u = (card_uuid or "").strip()
+    if not u:
+        return None
+    for c in hand:
+        if not isinstance(c, dict):
+            continue
+        cu = c.get("uuid")
+        if isinstance(cu, str) and cu.strip() == u:
+            return c
+    return None
+
+
 def _validate_action_obj(
     *,
     action: dict[str, Any],
@@ -431,6 +450,31 @@ def _validate_action_obj(
         ti = action.get("target_index")
         if ti is not None and not isinstance(ti, int):
             errors.append("PLAY: target_index must be an int if provided")
+
+        # COMBAT state-aware targeting rules:
+        # - If the card's has_target is false, action must omit target_index entirely.
+        # - If the card's has_target is true, action must include target_index.
+        if (
+            scene_type == "COMBAT"
+            and isinstance(cu, str)
+            and cu.strip()
+            and ("card_uuid" in action)
+        ):
+            card = _combat_hand_card_by_uuid(state, cu)
+            if isinstance(card, dict):
+                has_t = card.get("has_target")
+                if has_t is False:
+                    if "target_index" in action:
+                        errors.append(
+                            "PLAY: The card corresponding to the given card_uuid has has_target=false, "
+                            "so the action must not include target_index."
+                        )
+                elif has_t is True:
+                    if "target_index" not in action:
+                        errors.append(
+                            "PLAY: The card corresponding to the given card_uuid has has_target=true, "
+                            "so the action must include target_index."
+                        )
 
         if allowed_verbs and "play" not in allowed_verbs:
             errors.append("PLAY: verb 'play' not in available_commands")
@@ -489,6 +533,29 @@ def _validate_action_obj(
         ti = action.get("target_index")
         if ti is not None and not isinstance(ti, int):
             errors.append("POTION: target_index must be an int if provided")
+
+        # State-aware targeting rules (all scenes):
+        # - If the potion at the given slot has requires_target=false, action must omit target_index.
+        # - If the potion has requires_target=true, action must include target_index.
+        if isinstance(slot, int) and slot >= 0:
+            gs = _safe_dict(state.get("game_state"))
+            potions = _safe_list(gs.get("potions"))
+            if 0 <= slot < len(potions):
+                p = potions[slot]
+                if isinstance(p, dict) and not _is_empty_potion_slot(p):
+                    rt = p.get("requires_target")
+                    if rt is False:
+                        if "target_index" in action:
+                            errors.append(
+                                "POTION: The potion at the given slot has requires_target=false, "
+                                "so the action must not include target_index. (requires_target=false)"
+                            )
+                    elif rt is True:
+                        if "target_index" not in action:
+                            errors.append(
+                                "POTION: The potion at the given slot has requires_target=true, "
+                                "so the action must include target_index. (requires_target=true)"
+                            )
         if allowed_verbs and "potion" not in allowed_verbs:
             errors.append("POTION: verb 'potion' not in available_commands")
         return errors
@@ -502,6 +569,23 @@ def _safe_dict(v: Any) -> dict[str, Any]:
 
 def _safe_list(v: Any) -> list[Any]:
     return v if isinstance(v, list) else []
+
+
+def _is_empty_potion_slot(p: Any) -> bool:
+    """Best-effort detection of empty potion slots in CommunicationMod state."""
+    if not isinstance(p, dict):
+        return True
+    pid = p.get("id")
+    name = p.get("name")
+    pid_s = pid.strip().lower() if isinstance(pid, str) else ""
+    name_s = name.strip().lower() if isinstance(name, str) else ""
+    # CommunicationMod commonly uses "Potion Slot" to represent an empty slot.
+    if pid_s == "potion slot" or name_s == "potion slot":
+        return True
+    # Chinese UI label sometimes appears in localizations.
+    if name_s in ("药水栏",):
+        return True
+    return False
 
 
 def _consume_map_selected_choice_summary(
@@ -1975,6 +2059,7 @@ class SuggestionGenerator:
                         "reason": f"Suggestion generation failed: {e}",
                         "plan": "",
                         "errors": [str(e)],
+                        "attempt": 1,
                     },
                 )
             return SuggestionResultV04(
@@ -2026,11 +2111,12 @@ class SuggestionGenerator:
         available = _safe_list(state.get("available_commands"))
         allowed = {_norm_command_token(x) for x in available if isinstance(x, str)}
         validation_errors: list[str] = []
-        if not isinstance(parsed.action, dict) or not parsed.action:
+        action_obj = dict(parsed.action) if isinstance(parsed.action, dict) else {}
+        if not action_obj:
             validation_errors.append("action must be a non-empty object")
         else:
             errs = _validate_action_obj(
-                action=parsed.action,
+                action=action_obj,
                 scene_type=scene_type,
                 state=state,
                 allowed_verbs=allowed,
@@ -2038,26 +2124,236 @@ class SuggestionGenerator:
             if errs:
                 validation_errors.extend([f"action: {e}" for e in errs])
 
-        if validation_errors:
-            parsed = SuggestionResultV04(
-                action={},
-                reason=parsed.reason,
-                plan=parsed.plan,
-                errors=(parsed.errors + validation_errors),
-                memory=parsed.memory,
-                plan_id=plan_id,
+        combined_errors = list(parsed.errors) + list(validation_errors)
+
+        def _should_retry_targeting_error(
+            *, scene: str, action: dict[str, Any], errors: list[str]
+        ) -> bool:
+            st = str(scene or "").strip().upper()
+            t = _action_obj_type(action)
+            if t == "PLAY":
+                if st != "COMBAT":
+                    return False
+                # Narrow scope: only retry when the specific has_target/target_index rule is violated.
+                needle = "has_target=false"
+                return any(isinstance(e, str) and needle in e for e in errors)
+            if t == "POTION":
+                # All scenes: retry only for requires_target vs target_index mismatch.
+                return any(
+                    isinstance(e, str)
+                    and ("requires_target=false" in e or "requires_target=true" in e)
+                    for e in errors
+                )
+            return False
+
+        def _build_correction_block(*, error_message_obj: dict[str, Any]) -> str:
+            # Append-only patch block; must be explicit about strict JSON.
+            err_json = _pretty_json_text(error_message_obj, max_chars=6000)
+            return (
+                "\n\n=== CORRECTION REQUIRED (Your previous output contained an error, please fix it) ===\n\n"
+                "In your previous JSON response, the action field was invalid and could not be executed.\n"
+                "Please read the error message below and fix it in your next reply.\n\n"
+                "[ErrorMessageJSON]\n"
+                f"{err_json}\n\n"
+                "Correction requirements (MANDATORY):\n"
+                "1) Your next reply must be a single JSON object—do NOT output any explanations, text, or markdown/code blocks.\n"
+                '2) The top-level keys must be exactly: "action", "reason", "plan" (no more, no less).\n'
+                "3) Only fix the validity of the action; keep the reason/plan the same unless necessary.\n"
+                "4) For type=PLAY: target_index must be omitted if the card's has_target=false in state.\n"
+                "   For type=POTION: target_index must be omitted if the potion's requires_target=false; must be included if requires_target=true.\n"
+                '5) If you cannot provide a valid action, output action={"type":"WAIT"} and explain the reason in the reason field.\n\n'
+                "Now provide the corrected strict JSON:\n"
             )
-        else:
-            out = dict(parsed.action)
-            out["type"] = _action_obj_type(out)
-            parsed = SuggestionResultV04(
-                action=out,
-                reason=parsed.reason,
-                plan=parsed.plan,
-                errors=parsed.errors,
-                memory=parsed.memory,
-                plan_id=plan_id,
-            )
+
+        # If eligible, do a single correction retry (attempt 2) on the SAME state/prompt.
+        retry_used = False
+        should_retry = _should_retry_targeting_error(
+            scene=scene_type, action=action_obj, errors=combined_errors
+        )
+        if should_retry:
+            retry_used = True
+            try:
+                # Trace: record attempt1 parsed payload (includes errors + previous_action_object).
+                if tr is not None:
+                    tr.record_parsed_result(
+                        scene=scene_type,
+                        plan_id=plan_id,
+                        payload={
+                            "format": parsed.format,
+                            "action": (
+                                dict(action_obj) if isinstance(action_obj, dict) else {}
+                            ),
+                            "reason": parsed.reason,
+                            "plan": parsed.plan,
+                            "errors": list(combined_errors),
+                            "memory": (
+                                dict(parsed.memory)
+                                if isinstance(parsed.memory, dict)
+                                else None
+                            ),
+                            "attempt": 1,
+                        },
+                    )
+
+                t = _action_obj_type(action_obj)
+                fix_instructions: list[str] = [
+                    "The output must be strict JSON with exactly these top-level keys: action, reason, plan.",
+                    "Please only modify the action field to fix the error; the reason/plan can remain unchanged.",
+                ]
+                if t == "POTION":
+                    fix_instructions.append(
+                        "To fix this error: remove an invalid target_index when requires_target=false, "
+                        "or include target_index when requires_target=true."
+                    )
+                else:
+                    fix_instructions.append(
+                        "To fix this error: remove the invalid target_index, or instead use a card that actually requires a target."
+                    )
+
+                err_obj: dict[str, Any] = {
+                    "error_code": "ACTION_VALIDATION_ERROR",
+                    "scene": scene_type,
+                    "errors": [e for e in combined_errors if isinstance(e, str) and e],
+                    "previous_action_object": dict(action_obj),
+                    "fix_instructions": fix_instructions,
+                }
+                corrected_prompt = prompt + _build_correction_block(
+                    error_message_obj=err_obj
+                )
+
+                # Reset stream UI for retry attempt so users don't confuse attempt1 thinking with attempt2.
+                self._emit_stream(gen_id, "reset", "")
+
+                if tr is not None:
+                    tr.record_prompt_rendered(
+                        prompt=corrected_prompt, scene=scene_type, plan_id=plan_id
+                    )
+
+                raw2: dict[str, str] = {"raw": ""}
+                content2: dict[str, str] = {"content": ""}
+
+                def _on_raw2(text: str) -> None:
+                    if isinstance(text, str):
+                        raw2["raw"] = text
+
+                def _on_content2(text: str) -> None:
+                    if isinstance(text, str):
+                        content2["content"] = text
+
+                llm2_started = time.time()
+                _a2, _r2 = llm_client.generate_suggestion(
+                    corrected_prompt,
+                    stream_handler=lambda kind, text: self._emit_stream(
+                        gen_id, kind, text
+                    ),
+                    raw_output_handler=_on_raw2,
+                    content_output_handler=_on_content2,
+                )
+
+                duration2_ms = int((time.time() - llm2_started) * 1000)
+                if tr is not None:
+                    cfg = getattr(llm_client, "config", None)
+                    provider = (
+                        getattr(cfg, "provider", None) if cfg is not None else None
+                    )
+                    model = getattr(cfg, "model", None) if cfg is not None else None
+                    base_url = (
+                        getattr(cfg, "base_url", None) if cfg is not None else None
+                    )
+                    tr.record_llm_output(
+                        raw_text=raw2.get("raw", ""),
+                        scene=scene_type,
+                        plan_id=plan_id,
+                        provider=str(provider) if provider is not None else None,
+                        model=str(model) if model is not None else None,
+                        base_url=str(base_url) if base_url is not None else None,
+                        duration_ms=duration2_ms,
+                    )
+
+                # Re-parse + re-validate attempt2.
+                raw2_text = raw2.get("raw", "")
+                content2_text = content2.get("content", "")
+                parsed2 = _parse_action_reason_plan_strict_json(content2_text or "")
+                if parsed2.errors:
+                    fb2 = _parse_action_reason_plan_strict_json(raw2_text or "")
+                    if (not fb2.errors) or (len(fb2.errors) < len(parsed2.errors)):
+                        parsed2 = fb2
+
+                # If strict parse fails, keep attempt2 reason if present.
+                if parsed2.errors:
+                    fr2 = (str(_r2 or "")).strip()
+                    if fr2 and not parsed2.reason:
+                        parsed2 = SuggestionResultV04(
+                            action=parsed2.action,
+                            reason=fr2,
+                            plan=parsed2.plan,
+                            errors=parsed2.errors,
+                            memory=parsed2.memory,
+                            plan_id=plan_id,
+                        )
+
+                action2 = (
+                    dict(parsed2.action) if isinstance(parsed2.action, dict) else {}
+                )
+                v2: list[str] = []
+                if not action2:
+                    v2.append("action must be a non-empty object")
+                else:
+                    errs2 = _validate_action_obj(
+                        action=action2,
+                        scene_type=scene_type,
+                        state=state,
+                        allowed_verbs=allowed,
+                    )
+                    if errs2:
+                        v2.extend([f"action: {e}" for e in errs2])
+
+                if v2:
+                    parsed = SuggestionResultV04(
+                        action={},
+                        reason=parsed2.reason,
+                        plan=parsed2.plan,
+                        errors=(list(parsed2.errors) + v2),
+                        memory=parsed2.memory,
+                        plan_id=plan_id,
+                    )
+                else:
+                    out2 = dict(action2)
+                    out2["type"] = _action_obj_type(out2)
+                    parsed = SuggestionResultV04(
+                        action=out2,
+                        reason=parsed2.reason,
+                        plan=parsed2.plan,
+                        errors=list(parsed2.errors),
+                        memory=parsed2.memory,
+                        plan_id=plan_id,
+                    )
+            except Exception:
+                # Best-effort: if retry path fails, fall through to normal error handling.
+                retry_used = False
+
+        if not retry_used:
+            # No retry happened: finalize attempt1 result.
+            if combined_errors:
+                parsed = SuggestionResultV04(
+                    action={},
+                    reason=parsed.reason,
+                    plan=parsed.plan,
+                    errors=combined_errors,
+                    memory=parsed.memory,
+                    plan_id=plan_id,
+                )
+            else:
+                out = dict(action_obj)
+                out["type"] = _action_obj_type(out)
+                parsed = SuggestionResultV04(
+                    action=out,
+                    reason=parsed.reason,
+                    plan=parsed.plan,
+                    errors=list(parsed.errors),
+                    memory=parsed.memory,
+                    plan_id=plan_id,
+                )
 
         if tr is not None:
             tr.record_parsed_result(
@@ -2074,6 +2370,7 @@ class SuggestionGenerator:
                     "memory": (
                         dict(parsed.memory) if isinstance(parsed.memory, dict) else None
                     ),
+                    "attempt": 2 if retry_used else 1,
                 },
             )
 

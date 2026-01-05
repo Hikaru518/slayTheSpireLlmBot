@@ -71,6 +71,26 @@ class FakeLLMClient:
         return self.action, self.reason
 
 
+class FakeLLMClientSeq:
+    """Return a different raw_text per call (used to test retry)."""
+
+    def __init__(self, raw_texts: list[str]) -> None:
+        self.raw_texts = list(raw_texts)
+        self.calls: list[str] = []
+
+    def generate_suggestion(self, prompt: str, **_kwargs: Any) -> tuple[str, str]:
+        self.calls.append(prompt)
+        txt = self.raw_texts.pop(0) if self.raw_texts else ""
+        roh = _kwargs.get("raw_output_handler")
+        if callable(roh):
+            roh(txt)
+        coh = _kwargs.get("content_output_handler")
+        if callable(coh):
+            # In tests we treat content as identical to raw for parsing.
+            coh(txt)
+        return "WAIT", ""
+
+
 def _routing_cfg(
     *,
     global_model: str = "g0",
@@ -159,6 +179,100 @@ class TestSuggestionGenerator:
             assert result.action == {"type": "CHOOSE", "choice_index": 0}
             assert "pick" in result.reason
             assert "proceed" in result.plan
+        finally:
+            gen.shutdown()
+
+    def test_combat_play_has_target_validation_error_triggers_single_retry(
+        self,
+    ) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClientSeq(
+            raw_texts=[
+                # attempt1: invalid (has_target=false but includes target_index)
+                '{"action":{"type":"PLAY","card_uuid":"u1","target_index":2},"reason":"r","plan":"p"}',
+                # attempt2: corrected
+                '{"action":{"type":"PLAY","card_uuid":"u1"},"reason":"r","plan":"p"}',
+            ]
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "hand": [
+                            {
+                                "name": "Bite+",
+                                "uuid": "u1",
+                                "has_target": False,
+                            }
+                        ],
+                        "monsters": [],
+                        "player": {"powers": []},
+                    },
+                },
+            }
+
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            result = fut.result(timeout=2.0)
+
+            # Must have retried once.
+            assert len(llm.calls) == 2
+            assert "CORRECTION REQUIRED" in llm.calls[1]
+            assert "previous_action_object" in llm.calls[1]
+
+            assert result.errors == []
+            assert result.action == {"type": "PLAY", "card_uuid": "u1"}
+        finally:
+            gen.shutdown()
+
+    def test_potion_requires_target_mismatch_triggers_single_retry_all_scenes(
+        self,
+    ) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClientSeq(
+            raw_texts=[
+                # attempt1: invalid (requires_target=false but includes target_index)
+                '{"action":{"type":"POTION","mode":"use","slot":0,"target_index":1},"reason":"r","plan":"p"}',
+                # attempt2: corrected
+                '{"action":{"type":"POTION","mode":"use","slot":0},"reason":"r","plan":"p"}',
+            ]
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            state: dict[str, Any] = _base_state(screen_type="MAP")
+            state["available_commands"] = ["potion", "wait"]
+            state["game_state"]["potions"] = [
+                {
+                    "id": "Fire Potion",
+                    "name": "Fire Potion",
+                    "requires_target": False,
+                    "can_use": True,
+                    "can_discard": True,
+                }
+            ]
+
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            result = fut.result(timeout=2.0)
+
+            assert len(llm.calls) == 2
+            assert "CORRECTION REQUIRED" in llm.calls[1]
+            assert "previous_action_object" in llm.calls[1]
+
+            assert result.errors == []
+            assert result.action == {"type": "POTION", "mode": "use", "slot": 0}
         finally:
             gen.shutdown()
 
