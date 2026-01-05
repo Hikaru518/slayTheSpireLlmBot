@@ -14,10 +14,14 @@ This project is currently working in progress.
 Current status:
 1. You can start the bot, connect it to the game, and view the AI suggestion.
 2. You can send the AI suggestion to the game, or type your own command.
+3. AI bot can auto run this game. Best record is to see boss at Act 2. But failed the boss fight.
 
 Next iteration goals:
-- Collect game data from web and update the knowledge base. So the bot has more game knowledge.
-- Refine the prompt using game knowledge.
+- The next iteration is v0.5
+- v0.5 will add monster knowledge to the AI
+- Prompts will be streamlined—current prompts are around 20,000 tokens each, and the model is showing signs of attention issues
+- Other corner case fixes
+- The goal is to be able to beat the Act 2 boss and reach Act 3
 
 ## Requirements
 
