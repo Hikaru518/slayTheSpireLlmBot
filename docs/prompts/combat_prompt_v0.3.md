@@ -132,6 +132,7 @@ COMBAT static 模板里约束的核心 action types：
 #### 6.2 数据来源与清空规则（实现一致）
 
 - 来源：`turn_history.py` 的 `TurnHistoryBuffer(max_entries=5)`
+- （v0.4 Turn Memory）默认上限建议为 `TurnHistoryBuffer(max_entries=15)`
 - 清空规则：turn 变化时清空（best-effort 从 `game_state.turn` 或 `game_state.combat_state.turn` 提取）
 
 #### 6.3 entry 形状

@@ -674,6 +674,82 @@ class TestSuggestionGenerator:
         finally:
             gen.shutdown()
 
+    def test_map_selected_choice_summary_consumes_chosen_node_for_memory(self) -> None:
+        """Persisted selected_choice_summary is shifted to 'from_next_step' (children) semantics.
+
+        This prevents downstream scenes from misreading the chosen node as still upcoming
+        (e.g. choosing a REST node should not keep nearest_specials.rest=0 in memory).
+        """
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick rest","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            # MAP state: single choice that is a REST node at (0,0).
+            map_state: dict[str, Any] = _base_state(screen_type="MAP")
+            map_state["available_commands"] = ["choose", "wait"]
+            map_state["game_state"]["act"] = 4  # act=4 => boss_ready_y=2 in map_summary.py
+            map_state["game_state"]["floor"] = 10
+            map_state["game_state"]["choice_list"] = ["x=0"]
+            map_state["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 0, "y": 0, "symbol": "R"}]
+            }
+            # Graph:
+            # R(0,0) -> M(0,1) -> { M(0,2)->Boss(0,3), E(1,2)->Boss(0,3) }
+            map_state["game_state"]["map"] = [
+                {"x": 0, "y": 0, "symbol": "R", "children": [{"x": 0, "y": 1}]},
+                {
+                    "x": 0,
+                    "y": 1,
+                    "symbol": "M",
+                    "children": [{"x": 0, "y": 2}, {"x": 1, "y": 2}],
+                },
+                {"x": 0, "y": 2, "symbol": "M", "children": [{"x": 0, "y": 3}]},
+                {"x": 1, "y": 2, "symbol": "E", "children": [{"x": 0, "y": 3}]},
+            ]
+
+            fut = gen.request_suggestion(map_state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+            assert r.action == {"type": "CHOOSE", "choice_index": 0}
+
+            # Next non-MAP state should carry the consumed/shifted summary in memory.
+            next_state: dict[str, Any] = _base_state(screen_type="REST")
+            next_state["game_state"]["act"] = 4
+            next_state["game_state"]["floor"] = 11
+            next_state["available_commands"] = ["wait"]
+
+            _ = gen.render_prompt(next_state)
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            ms = json.loads(str(runtime.get("map_summary") or ""))
+            inner = ms.get("map_summary") or {}
+            scs = inner.get("selected_choice_summary")
+            assert isinstance(scs, dict)
+
+            # 1) nearest_specials recomputed from children (so rest is NOT 0 anymore).
+            ns = scs.get("nearest_specials") or {}
+            assert isinstance(ns, dict)
+            assert ns.get("rest") is None
+            assert ns.get("elite") == 1
+
+            # 2) paths_to_next_checkpoint no longer starts with the chosen node itself.
+            paths = scs.get("paths_to_next_checkpoint") or []
+            assert isinstance(paths, list)
+            assert paths  # should have at least one path
+            first_path = paths[0]
+            assert isinstance(first_path, list)
+            assert first_path  # should not be empty after dropping start
+            assert first_path[0].get("x") == 0 and first_path[0].get("y") == 1
+
+            # 3) to_boss_max_counts subtracts the chosen node symbol contribution (R => rests-1).
+            counts = scs.get("to_boss_max_counts") or {}
+            assert isinstance(counts, dict)
+            assert counts.get("rests") == 0
+        finally:
+            gen.shutdown()
+
     def test_render_prompt_injects_v04_knowledge_blocks_for_combat(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(

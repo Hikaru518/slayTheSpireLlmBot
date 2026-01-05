@@ -831,6 +831,13 @@ class PromptEngine:
         elif isinstance(rh, list):
             room_history_txt = _as_json(rh)
 
+        turn_history_txt = ""
+        th = runtime.get("turn_history")
+        if isinstance(th, str):
+            turn_history_txt = th.strip()
+        elif isinstance(th, list):
+            turn_history_txt = _as_json(th)
+
         last_plan_txt = ""
         lp = runtime.get("last_plan")
         if isinstance(lp, str):
@@ -852,6 +859,7 @@ class PromptEngine:
             "deck_change_notes": deck_change_notes_txt,
             "room_history": room_history_txt,
             "last_plan": last_plan_txt,
+            "turn_history": turn_history_txt,
             "state_json": state_json,
             "state_spec": self._get_state_spec_for_scene(scene_type),
             "scene_name": scene_name,

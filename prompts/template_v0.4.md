@@ -15,15 +15,35 @@ You control the player character and must make decisions to win the run.
 ```
 
 ### Gameplay Knowledge
-
+**Card Types and Categories**: Understanding the five card types (Attack, Skill, Power, Status, Curse) and their rarity levels.
 ```
 {{include:../game_knowledge/gameplay/Cards.md}}
+```
+
+**Core Gameplay Loop**: How the game progresses through map navigation, combat, rewards, shops, rest sites, and boss fights.
+
+```
 {{include:../game_knowledge/gameplay/Gameplay.md}}
+```
+
+**Enemy Intent System**: Understanding what enemies will do next turn based on the symbols floating over their heads.
+```
 {{include:../game_knowledge/gameplay/Intent.md}}
+```
+
+**Debuffs (Negative Effects)**: All debuffs that can affect you or enemies, including their stacking behavior and sources.
+```
 {{include:../game_knowledge/gameplay/Debuff.md}}
+```
+
+**Ethereal Keyword**: Cards that self-exhaust if left in hand at end of turn, and how to work with them.
+```
 {{include:../game_knowledge/gameplay/Ethereal.md}}
+```
+
+**Exhaust Mechanic**: How exhausting works, which cards exhaust, and cards that benefit from exhausting.
+```
 {{include:../game_knowledge/gameplay/Exhaust.md}}
-{{include:../game_knowledge/page_list/Buffs.md}}
 ```
 
 ---
@@ -92,6 +112,9 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 - WARNING: PROCEED is to go to next room. This does not mean you can see a detail page. In most cases, proceed meaning skip.
 - For example, in a card reward screen, if you see only one option but want to view all three card choices, you should use the CHOOSE command. Using the PROCEED command here will skip the card selection and take you directly to the next room.
 
+### About WAIT COMMAND
+- Do not output the WAIT command when there are no available actions. In most cases, this means you need to end your turn or proceed. Look for an END, PROCEED, or SKIP command, and use the appropriate one to advance the game.
+
 ---
 
 ## === YOUR MEMORY ===
@@ -119,9 +142,16 @@ Your action history in this room. (Starting from the most recent one, listed in 
 
 {{var:room_history}}
 
-**Our Plan from last turn:**
+**Our Plan from last move:**
 
 {{var:last_plan}}
+
+### Turn Memory (combat only)
+
+**What we have done in this turn**. Starting from the most recent one, listed in reverse chronological order. Up to 15 records.
+
+{{var:turn_history}}
+
 
 ---
 
@@ -170,7 +200,7 @@ Rules:
 - Do NOT include extra keys
 - `action` must be a single ACTION_OBJECT (not a list)
 - `reason` must be a string explaining this specific action
-- `plan` must be a string describing your strategy for upcoming turns/steps
+- `plan` must be a string that describes your strategy for the next turns or steps. If possible, suggest a command to use on the following turn.
 
 
 Rules for ACTION_OBJECT:
@@ -187,7 +217,6 @@ Supported action types (general):
 - {"type":"WAIT","frames":60}              # frames is optional; default is OK
 - {"type":"CHOOSE","choice_index":0}       # or {"type":"CHOOSE","choice_name":"..."}
 - {"type":"SKIP"} / {"type":"PROCEED"} / {"type":"CONFIRM"} / {"type":"RETURN"} / {"type":"CANCEL"} / {"type":"LEAVE"}
-- {"type":"STATE"}
 - {"type":"POTION","mode":"use","slot":0,"target_index":0}   # target_index optional
 
 Command Specifications:
@@ -251,8 +280,6 @@ CANCEL
 LEAVE
 - {"type": "LEAVE"}
 
-STATE
-- {"type": "STATE"}
 
 // NO extra keys are allowed in any action.
 //
@@ -262,6 +289,7 @@ STATE
 
 Command rules:
 - If you are unsure, choose WAIT.
+- Do not use STATE command. 
 
 Important:
 - The dynamic context below can be very long; focus on what matters.

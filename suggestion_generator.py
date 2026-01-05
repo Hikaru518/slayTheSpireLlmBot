@@ -496,6 +496,169 @@ def _safe_list(v: Any) -> list[Any]:
     return v if isinstance(v, list) else []
 
 
+def _consume_map_selected_choice_summary(
+    *, game_state: dict[str, Any], choice_summary: dict[str, Any]
+) -> dict[str, Any]:
+    """Consume the chosen map node from a per-choice map_summary entry for persisted memory.
+
+    We keep `map_summary.py` (MAP decision-time comparison) unchanged, but when persisting
+    the selected choice into cross-scene memory, we shift semantics to be "from_next_step":
+    - paths_to_next_checkpoint: drop the chosen node itself (start) from each path.
+    - nearest_specials: recompute BFS distances starting from the chosen node's children (distance=0).
+    - to_boss_max_counts: subtract the chosen node's own symbol contribution from relevant count.
+    """
+
+    def _coord_from_obj(o: Any) -> tuple[int, int] | None:
+        if not isinstance(o, dict):
+            return None
+        x = o.get("x")
+        y = o.get("y")
+        if isinstance(x, int) and isinstance(y, int):
+            return (x, y)
+        return None
+
+    def _build_graph(gs: dict[str, Any]) -> dict[tuple[int, int], dict[str, Any]]:
+        graph: dict[tuple[int, int], dict[str, Any]] = {}
+        for raw in _safe_list(gs.get("map")):
+            if not isinstance(raw, dict):
+                continue
+            x = raw.get("x")
+            y = raw.get("y")
+            if not (isinstance(x, int) and isinstance(y, int)):
+                continue
+            sym = str(raw.get("symbol", "") or "")
+            children: list[tuple[int, int]] = []
+            for c in _safe_list(raw.get("children")):
+                if not isinstance(c, dict):
+                    continue
+                cx = c.get("x")
+                cy = c.get("y")
+                if isinstance(cx, int) and isinstance(cy, int):
+                    children.append((cx, cy))
+            graph[(x, y)] = {"symbol": sym, "children": children}
+        return graph
+
+    def _infer_children_from_paths(
+        start: tuple[int, int], paths: list[Any]
+    ) -> list[tuple[int, int]]:
+        kids: list[tuple[int, int]] = []
+        seen: set[tuple[int, int]] = set()
+        for p in paths:
+            if not isinstance(p, list) or len(p) < 2:
+                continue
+            c0 = _coord_from_obj(p[0])
+            c1 = _coord_from_obj(p[1])
+            if c0 == start and c1 is not None and c1 not in seen:
+                seen.add(c1)
+                kids.append(c1)
+        return kids
+
+    def _bfs_nearest_specials(
+        *,
+        graph: dict[tuple[int, int], dict[str, Any]],
+        starts: list[tuple[int, int]],
+        max_depth: int = 200,
+    ) -> dict[str, int | None]:
+        targets = {"rest": "R", "chest": "T", "shop": "$", "elite": "E"}
+        dist: dict[str, int | None] = {k: None for k in targets.keys()}
+        if not starts:
+            return dist
+
+        q: deque[tuple[tuple[int, int], int]] = deque()
+        seen: set[tuple[int, int]] = set()
+        for s in starts:
+            q.append((s, 0))
+            seen.add(s)
+
+        while q:
+            coord, d = q.popleft()
+            if d > max_depth:
+                break
+
+            node = graph.get(coord)
+            sym = str(node.get("symbol", "") or "") if isinstance(node, dict) else ""
+            for name, want in targets.items():
+                if dist[name] is None and sym == want:
+                    dist[name] = d
+
+            if all(v is not None for v in dist.values()):
+                break
+
+            if not isinstance(node, dict):
+                continue
+            for child in node.get("children") or []:
+                if not (isinstance(child, tuple) and len(child) == 2):
+                    continue
+                if child in seen:
+                    continue
+                seen.add(child)
+                q.append((child, d + 1))
+
+        return dist
+
+    if not isinstance(choice_summary, dict) or not choice_summary:
+        return {}
+
+    start_node = _safe_dict(choice_summary.get("start_node"))
+    start = _coord_from_obj(start_node)
+    if start is None:
+        return dict(choice_summary)
+
+    graph = _build_graph(game_state)
+    children: list[tuple[int, int]] = []
+    node = graph.get(start)
+    if isinstance(node, dict):
+        children = [c for c in (node.get("children") or []) if isinstance(c, tuple) and len(c) == 2]
+
+    paths = choice_summary.get("paths_to_next_checkpoint")
+    paths_list = paths if isinstance(paths, list) else []
+    if not children:
+        children = _infer_children_from_paths(start, paths_list)
+
+    # Shift paths: drop the chosen node itself from each path when it matches.
+    new_paths: list[list[dict[str, Any]]] = []
+    for p in paths_list:
+        if not isinstance(p, list):
+            continue
+        if not p:
+            continue
+        c0 = _coord_from_obj(p[0])
+        if c0 == start:
+            rest = p[1:]
+        else:
+            rest = p
+        # Keep only dict nodes to preserve JSON shape.
+        cleaned = [n for n in rest if isinstance(n, dict)]
+        new_paths.append(cleaned)
+
+    # Shift nearest_specials: recompute distances starting from children at distance=0.
+    new_nearest = _bfs_nearest_specials(graph=graph, starts=children)
+
+    # Shift max counts: subtract the chosen node's own contribution.
+    new_counts: dict[str, Any] = {}
+    counts = _safe_dict(choice_summary.get("to_boss_max_counts"))
+    for k, v in counts.items():
+        new_counts[str(k)] = v
+    sym = str(start_node.get("symbol", "") or "")
+    sym_to_key = {"E": "elites", "M": "monsters", "?": "events", "$": "shops", "R": "rests"}
+    key = sym_to_key.get(sym)
+    if key is not None and isinstance(new_counts.get(key), int):
+        new_counts[key] = max(0, int(new_counts.get(key)) - 1)
+
+    out = dict(choice_summary)
+    out["paths_to_next_checkpoint"] = new_paths
+    out["nearest_specials"] = new_nearest
+    out["to_boss_max_counts"] = new_counts
+
+    # Optional breadcrumb for debugging (bounded elsewhere by prompt size).
+    w = out.get("warnings")
+    if isinstance(w, list):
+        if "memory_consumed_start_node" not in w:
+            w2 = [*w, "memory_consumed_start_node"]
+            out["warnings"] = w2
+    return out
+
+
 def _norm_command_token(v: Any) -> str:
     if not isinstance(v, str):
         return ""
@@ -958,7 +1121,8 @@ class SuggestionGenerator:
         self._last_submit_ts = 0.0
 
         # Per-combat per-turn prompt history (LLM suggestions only).
-        self._combat_turn_history = TurnHistoryBuffer(max_entries=5)
+        # v0.4 Turn Memory wants up to 15 records (latest-first in prompt).
+        self._combat_turn_history = TurnHistoryBuffer(max_entries=15)
 
         # Reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
         self._reward_flow_history = RewardFlowHistoryBuffer(max_entries=5)
@@ -1078,7 +1242,12 @@ class SuggestionGenerator:
 
                 if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
+                    # Backward compatibility: older prompt blocks use this key.
                     runtime["history_commands"] = self._combat_turn_history.to_list()
+                    # v0.4 unified template: Turn Memory (latest first).
+                    runtime["turn_history"] = list(
+                        reversed(self._combat_turn_history.to_list())
+                    )
 
                 if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
                     runtime["reward_history"] = self._reward_flow_history.to_list()
@@ -1941,7 +2110,13 @@ class SuggestionGenerator:
         choices = _safe_dict(ms2.get("choices"))
         choice_summary = choices.get(choice) if isinstance(choices.get(choice), dict) else {}
 
-        self._map_selected = {"selected_choice_summary": choice_summary if isinstance(choice_summary, dict) else {}}
+        if isinstance(choice_summary, dict):
+            consumed = _consume_map_selected_choice_summary(
+                game_state=gs, choice_summary=choice_summary
+            )
+        else:
+            consumed = {}
+        self._map_selected = {"selected_choice_summary": consumed}
 
 
 __all__ = ["SuggestionGenerator"]
