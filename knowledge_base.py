@@ -71,6 +71,9 @@ class KnowledgeBase:
     powers: dict[str, Any] = field(default_factory=dict)
     potions: dict[str, Any] = field(default_factory=dict)
 
+    # Enemy knowledge (name -> structured value), built from enemies/*.json
+    enemies: dict[str, Any] = field(default_factory=dict)
+
     # Archetypes are structured: file-stem -> dict of archetype_id -> details dict.
     archetypes: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -89,6 +92,7 @@ class KnowledgeBase:
         self.relics.clear()
         self.powers.clear()
         self.potions.clear()
+        self.enemies.clear()
         self.archetypes.clear()
 
         if not self.data_dir.exists():
@@ -129,6 +133,14 @@ class KnowledgeBase:
                     logger.warning("Failed to load archetype file %s: %s", rel, e)
                 continue
 
+            # Enemies directory (structured; multiple schemas).
+            if rel.parts and rel.parts[0].lower() == "enemies":
+                try:
+                    self._load_enemy_file(path)
+                except Exception as e:
+                    logger.warning("Failed to load enemy file %s: %s", rel, e)
+                continue
+
             # Unknown json file:
             # v0.2 doc says "load all JSON files" and per-file failures should be non-fatal.
             # We don't store unknown categories yet, but we *do* attempt to parse them so that:
@@ -150,11 +162,12 @@ class KnowledgeBase:
                 logger.warning("Knowledge base missing expected file: %s", required)
 
         logger.info(
-            "Knowledge base loaded: cards=%d relics=%d powers=%d potions=%d archetype_files=%d",
+            "Knowledge base loaded: cards=%d relics=%d powers=%d potions=%d enemies=%d archetype_files=%d",
             len(self.cards),
             len(self.relics),
             len(self.powers),
             len(self.potions),
+            len(self.enemies),
             len(self.archetypes),
         )
 
@@ -182,6 +195,58 @@ class KnowledgeBase:
         file_key = _norm_key(path.stem)
         self.archetypes[file_key] = data
 
+    def _load_enemy_file(self, path: Path) -> None:
+        """Load enemy knowledge JSON under `enemies/` into `self.enemies`.
+
+        Supported schemas (current repo):
+        - monsters_non_boss.json: { "<EnemyName>": { ... "name": "<EnemyName>", ... } }
+        - bosses.json: may contain a mix of:
+          - { "<BossName>": { "name": "<BossName>", ... } }
+          - { "<BossName>": { "<StageName>": { "name": "<StageName>", ... }, ... } }
+        """
+        data = _safe_load_json(path)
+        if not isinstance(data, dict):
+            raise TypeError(
+                f"Expected JSON object at {path}, got {type(data).__name__}"
+            )
+        self._index_enemy_container(data, container_key=str(path.stem))
+
+    def _index_enemy_container(self, obj: Any, *, container_key: str = "") -> None:
+        """Index enemies by their 'name' field (best-effort)."""
+        if not isinstance(obj, dict):
+            return
+
+        # If this object itself looks like an enemy entry, index it.
+        maybe_name = obj.get("name")
+        if isinstance(maybe_name, str) and maybe_name.strip():
+            self.enemies[_norm_key(maybe_name)] = obj
+
+        # Also index nested dictionaries.
+        for k, v in obj.items():
+            if not isinstance(k, str):
+                continue
+            if isinstance(v, dict):
+                # If v looks like an enemy entry, index by v.name.
+                v_name = v.get("name")
+                if isinstance(v_name, str) and v_name.strip():
+                    self.enemies[_norm_key(v_name)] = v
+                # For boss containers (e.g. "Awakened One"), state name may match the top-level key.
+                # If key isn't already indexed and v is a container of stages, index the key to the first
+                # stage entry as a best-effort fallback.
+                if _norm_key(k) not in self.enemies:
+                    first_stage = None
+                    for _, vv in v.items():
+                        if isinstance(vv, dict):
+                            nn = vv.get("name")
+                            if isinstance(nn, str) and nn.strip():
+                                first_stage = vv
+                                break
+                    if first_stage is not None:
+                        self.enemies[_norm_key(k)] = first_stage
+
+                # Recurse to pick up deeper nested entries if any.
+                self._index_enemy_container(v, container_key=container_key)
+
     # --- Query APIs (name-only) ---
 
     def query_card(self, name: str) -> Any | None:
@@ -203,6 +268,11 @@ class KnowledgeBase:
         if got is None or not isinstance(got, dict):
             return None
         return got
+
+    def query_enemy(self, name: str) -> dict[str, Any] | None:
+        """Return enemy knowledge entry for a monster/boss by its display name."""
+        got = self.enemies.get(_norm_key(name))
+        return got if isinstance(got, dict) else None
 
     # --- Prompt helpers (v0.2 T3) ---
 

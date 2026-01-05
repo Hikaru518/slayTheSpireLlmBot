@@ -109,6 +109,7 @@ def _base_state(
         },
     }
 
+
 def _state_with_deck(
     *, screen_type: str = "MAP", deck: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
@@ -177,7 +178,10 @@ class TestSuggestionGenerator:
             result = fut.result(timeout=2.0)
             assert result.action == {}
             assert result.errors
-            assert "not in available_commands" in " ".join(result.errors) or "not in available_commands" in result.reason
+            assert (
+                "not in available_commands" in " ".join(result.errors)
+                or "not in available_commands" in result.reason
+            )
         finally:
             gen.shutdown()
 
@@ -351,7 +355,9 @@ class TestSuggestionGenerator:
                 raw_text='{"action":{"type":"WAIT"},"reason":"default","plan":"n/a"}'
             )
 
-        routing = _routing_cfg(global_model="g_model", combat_model="c_model", map_model="m_model")
+        routing = _routing_cfg(
+            global_model="g_model", combat_model="c_model", map_model="m_model"
+        )
 
         gen = SuggestionGenerator(
             prompt_engine=pe,
@@ -512,16 +518,22 @@ class TestSuggestionGenerator:
         finally:
             gen.shutdown()
 
-    def test_deck_summary_needs_update_is_set_on_startup_and_injected_to_runtime(self) -> None:
+    def test_deck_summary_needs_update_is_set_on_startup_and_injected_to_runtime(
+        self,
+    ) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
             raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
         )
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             state = _state_with_deck(
                 screen_type="MAP",
-                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+                deck=[
+                    {"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}
+                ],
             )
             _ = gen.render_prompt(state)
             assert pe.calls
@@ -536,11 +548,15 @@ class TestSuggestionGenerator:
         llm = FakeLLMClient(
             raw_text='{"memory":{"deck_summary":{"summary":"We are a block deck. Play defensively and scale.","key_cards":["Ghostly Armor"]}}}'
         )
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             state = _state_with_deck(
                 screen_type="MAP",
-                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+                deck=[
+                    {"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}
+                ],
             )
             fut = gen.request_deck_summary(state)
             assert fut is not None
@@ -560,12 +576,18 @@ class TestSuggestionGenerator:
 
     def test_request_suggestion_is_gated_by_deck_summary_update(self) -> None:
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"memory":{"deck_summary":{"summary":"ok","key_cards":[]}}}')
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        llm = FakeLLMClient(
+            raw_text='{"memory":{"deck_summary":{"summary":"ok","key_cards":[]}}}'
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             state = _state_with_deck(
                 screen_type="MAP",
-                deck=[{"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}],
+                deck=[
+                    {"uuid": "u1", "name": "Strike", "upgrades": 0, "id": "Strike_R"}
+                ],
             )
             # First request should be gated (returns None) and triggers a deck summary request.
             fut = gen.request_suggestion(state)
@@ -583,13 +605,19 @@ class TestSuggestionGenerator:
         llm = FakeLLMClient(
             raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
         )
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             state1: dict[str, Any] = _base_state(screen_type="MAP")
             state1["game_state"]["act"] = 1
             state1["game_state"]["floor"] = 1
-            state1["game_state"]["map"] = [{"x": 0, "y": 0, "symbol": "M", "children": []}]
-            state1["game_state"]["screen_state"] = {"next_nodes": [{"x": 0, "y": 0, "symbol": "M"}]}
+            state1["game_state"]["map"] = [
+                {"x": 0, "y": 0, "symbol": "M", "children": []}
+            ]
+            state1["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 0, "y": 0, "symbol": "M"}]
+            }
 
             _ = gen.render_prompt(state1)
             assert pe.calls
@@ -618,8 +646,12 @@ class TestSuggestionGenerator:
             state3["game_state"]["act"] = 1
             state3["game_state"]["floor"] = 2
             state3["game_state"]["choice_list"] = ["x=1"]
-            state3["game_state"]["map"] = [{"x": 1, "y": 0, "symbol": "?", "children": []}]
-            state3["game_state"]["screen_state"] = {"next_nodes": [{"x": 1, "y": 0, "symbol": "?"}]}
+            state3["game_state"]["map"] = [
+                {"x": 1, "y": 0, "symbol": "?", "children": []}
+            ]
+            state3["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 1, "y": 0, "symbol": "?"}]
+            }
             _ = gen.render_prompt(state3)
             _scene3, _state3, _knowledge3, runtime3 = pe.calls[-1]
             ms3 = json.loads(str(runtime3.get("map_summary") or ""))
@@ -635,7 +667,9 @@ class TestSuggestionGenerator:
         llm = FakeLLMClient(
             raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick path","plan":"n/a"}'
         )
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             # MAP state with a single choice.
             map_state: dict[str, Any] = _base_state(screen_type="MAP")
@@ -643,7 +677,9 @@ class TestSuggestionGenerator:
             map_state["game_state"]["act"] = 1
             map_state["game_state"]["floor"] = 18
             map_state["game_state"]["choice_list"] = ["x=2"]
-            map_state["game_state"]["map"] = [{"x": 2, "y": 0, "symbol": "M", "children": []}]
+            map_state["game_state"]["map"] = [
+                {"x": 2, "y": 0, "symbol": "M", "children": []}
+            ]
             map_state["game_state"]["screen_state"] = {
                 "next_nodes": [{"x": 2, "y": 0, "symbol": "M"}]
             }
@@ -684,12 +720,16 @@ class TestSuggestionGenerator:
         llm = FakeLLMClient(
             raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick rest","plan":"n/a"}'
         )
-        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
         try:
             # MAP state: single choice that is a REST node at (0,0).
             map_state: dict[str, Any] = _base_state(screen_type="MAP")
             map_state["available_commands"] = ["choose", "wait"]
-            map_state["game_state"]["act"] = 4  # act=4 => boss_ready_y=2 in map_summary.py
+            map_state["game_state"][
+                "act"
+            ] = 4  # act=4 => boss_ready_y=2 in map_summary.py
             map_state["game_state"]["floor"] = 10
             map_state["game_state"]["choice_list"] = ["x=0"]
             map_state["game_state"]["screen_state"] = {
@@ -784,7 +824,9 @@ class TestSuggestionGenerator:
                     "combat_state": {
                         "hand": [{"name": "Strike", "uuid": "u1"}],
                         "player": {"powers": [{"name": "Strength"}]},
-                        "monsters": [{"intent": "ATTACK", "powers": [{"name": "Artifact"}]}],
+                        "monsters": [
+                            {"intent": "ATTACK", "powers": [{"name": "Artifact"}]}
+                        ],
                     },
                 },
             }
@@ -802,6 +844,122 @@ class TestSuggestionGenerator:
 
             assert isinstance(knowledge.get("combat_knowledge_json"), dict)
             assert "card_descriptions" in knowledge.get("combat_knowledge_json", {})
+        finally:
+            gen.shutdown()
+
+    def test_render_prompt_injects_monster_knowledge_for_combat(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
+        kb = KnowledgeBase()
+        kb.enemies["spike slime (s)"] = {
+            "name": "Spike Slime (S)",
+            "hp_range": [10, 12],
+            "skills": [],
+            "notes": [],
+            "enemy_strategy": "test",
+        }
+        kb.enemies["acid slime (m)"] = {
+            "name": "Acid Slime (M)",
+            "hp_range": [28, 32],
+            "skills": [],
+            "notes": [],
+            "enemy_strategy": "test",
+        }
+
+        gen = SuggestionGenerator(
+            prompt_engine=pe,
+            llm_client=llm,
+            knowledge_base=kb,
+            min_interval_seconds=0,
+        )
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait"],
+                "game_state": {
+                    "screen_type": "COMBAT",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "hand": [],
+                        "player": {"powers": []},
+                        "monsters": [
+                            {
+                                "name": "Spike Slime (S)",
+                                "intent": "ATTACK",
+                                "powers": [],
+                                "is_gone": False,
+                            },
+                            {
+                                "name": "Acid Slime (M)",
+                                "intent": "ATTACK",
+                                "powers": [],
+                                "is_gone": False,
+                            },
+                        ],
+                    },
+                },
+            }
+            prompt = gen.render_prompt(state)
+            assert prompt is not None
+            assert pe.calls
+            _scene, _state, knowledge, _runtime = pe.calls[-1]
+            ckj = knowledge.get("combat_knowledge_json")
+            assert isinstance(ckj, dict)
+            mk = ckj.get("monster_knowledge")
+            assert isinstance(mk, dict)
+            assert "Spike Slime (S)" in mk
+            assert "Acid Slime (M)" in mk
+        finally:
+            gen.shutdown()
+
+    def test_combat_unknown_monster_returns_errors_and_skips_llm(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
+        kb = KnowledgeBase()
+
+        gen = SuggestionGenerator(
+            prompt_engine=pe,
+            llm_client=llm,
+            knowledge_base=kb,
+            min_interval_seconds=0,
+        )
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait"],
+                "game_state": {
+                    "screen_type": "COMBAT",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "hand": [],
+                        "player": {"powers": []},
+                        "monsters": [
+                            {
+                                "name": "Totally Unknown Monster",
+                                "intent": "ATTACK",
+                                "powers": [],
+                                "is_gone": False,
+                            }
+                        ],
+                    },
+                },
+            }
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert isinstance(r.errors, list)
+            assert r.errors
+            assert any("Missing enemy knowledge" in str(e) for e in r.errors)
+
+            # Must not call prompt engine nor LLM when failing fast.
+            assert pe.calls == []
+            assert llm.calls == []
         finally:
             gen.shutdown()
 
