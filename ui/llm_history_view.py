@@ -121,8 +121,11 @@ class LLMHistoryView(ttk.Frame):
             actions = 0
             errors = 0
             if isinstance(payload, dict):
+                a = payload.get("action")
                 al = payload.get("action_list")
                 er = payload.get("errors")
+                if isinstance(a, dict) and a:
+                    actions = 1
                 if isinstance(al, list):
                     actions = len(al)
                 if isinstance(er, list):

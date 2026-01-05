@@ -11,6 +11,7 @@ Test coverage:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import threading
@@ -23,6 +24,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from suggestion_generator import SuggestionGenerator
 from config import LLMConfig, LLMRoutingConfig
+from knowledge_base import KnowledgeBase
 
 
 class FakePromptEngine:
@@ -119,7 +121,9 @@ class TestSuggestionGenerator:
     def test_trigger_conditions_skip(self) -> None:
         """Test 1: Trigger conditions prevent task submission when not eligible."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"ok"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"wait for more info"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -140,7 +144,7 @@ class TestSuggestionGenerator:
         """Test 2: request_suggestion returns a Future (async)."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"pick first"}'
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick first","plan":"then proceed"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -151,8 +155,9 @@ class TestSuggestionGenerator:
             assert fut is not None
             result = fut.result(timeout=2.0)
             assert result.errors == []
-            assert result.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert result.action == {"type": "CHOOSE", "choice_index": 0}
             assert "pick" in result.reason
+            assert "proceed" in result.plan
         finally:
             gen.shutdown()
 
@@ -160,7 +165,7 @@ class TestSuggestionGenerator:
         """Test 3: Invalid verb not present in available_commands becomes WAIT."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action_list":[{"type":"PLAY","card_uuid":"u1"}],"reason":"do something"}'
+            raw_text='{"action":{"type":"PLAY","card_uuid":"u1"},"reason":"do something","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -170,7 +175,7 @@ class TestSuggestionGenerator:
             fut = gen.request_suggestion(_base_state())
             assert fut is not None
             result = fut.result(timeout=2.0)
-            assert result.action_list == []
+            assert result.action == {}
             assert result.errors
             assert "not in available_commands" in " ".join(result.errors) or "not in available_commands" in result.reason
         finally:
@@ -181,7 +186,7 @@ class TestSuggestionGenerator:
         gate = threading.Event()
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"ok"}',
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"ok","plan":"next"}',
             gate=gate,
         )
         gen = SuggestionGenerator(
@@ -206,11 +211,11 @@ class TestSuggestionGenerator:
             if r1.errors and "cancelled" in " ".join(r1.errors).lower():
                 assert "Cancelled" in r1.reason
             else:
-                assert r1.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+                assert r1.action == {"type": "CHOOSE", "choice_index": 0}
 
             # The newest one should be the real action.
             assert r2.errors == []
-            assert r2.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert r2.action == {"type": "CHOOSE", "choice_index": 0}
             assert r2.reason == "ok"
         finally:
             gen.shutdown()
@@ -218,7 +223,9 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_normal(self) -> None:
         """Test T6: Intent validation passes with normal intents in COMBAT."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"normal"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"normal","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -253,7 +260,9 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_debug(self) -> None:
         """Test T6: Intent validation fails with 'debug' intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"debug detected"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"debug detected","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -287,7 +296,9 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_invalid_type(self) -> None:
         """Test T6: Intent validation fails with non-string intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"invalid type"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"invalid type","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -330,19 +341,23 @@ class TestSuggestionGenerator:
             created.append(cfg.model)
             if cfg.model == "c_model":
                 return FakeLLMClient(
-                    raw_text='{"action_list":[{"type":"END"}],"reason":"combat"}'
+                    raw_text='{"action":{"type":"END"},"reason":"combat","plan":"end turn"}'
                 )
             if cfg.model == "m_model":
                 return FakeLLMClient(
-                    raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"map"}'
+                    raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"map","plan":"advance"}'
                 )
-            return FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"default"}')
+            return FakeLLMClient(
+                raw_text='{"action":{"type":"WAIT"},"reason":"default","plan":"n/a"}'
+            )
 
         routing = _routing_cfg(global_model="g_model", combat_model="c_model", map_model="m_model")
 
         gen = SuggestionGenerator(
             prompt_engine=pe,
-            llm_client=FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"fallback"}'),
+            llm_client=FakeLLMClient(
+                raw_text='{"action":{"type":"WAIT"},"reason":"fallback","plan":"n/a"}'
+            ),
             routing_config=routing,
             llm_client_factory=factory,
             min_interval_seconds=0,
@@ -354,7 +369,7 @@ class TestSuggestionGenerator:
             assert fut_map is not None
             r_map = fut_map.result(timeout=2.0)
             assert r_map.errors == []
-            assert r_map.action_list == [{"type": "CHOOSE", "choice_index": 0}]
+            assert r_map.action == {"type": "CHOOSE", "choice_index": 0}
             assert r_map.reason == "map"
 
             # COMBAT scene (screen_type NONE + room_phase COMBAT) should use c_model client.
@@ -372,7 +387,7 @@ class TestSuggestionGenerator:
             assert fut_combat is not None
             r_c = fut_combat.result(timeout=2.0)
             assert r_c.errors == []
-            assert r_c.action_list == [{"type": "END"}]
+            assert r_c.action == {"type": "END"}
             assert r_c.reason == "combat"
 
             # Sanity: factory was invoked for both effective models.
@@ -384,7 +399,9 @@ class TestSuggestionGenerator:
     def test_intent_valid_combat_empty(self) -> None:
         """Test T6: Intent validation fails with empty intent."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"empty intent"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"empty intent","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -418,7 +435,9 @@ class TestSuggestionGenerator:
     def test_intent_valid_non_combat(self) -> None:
         """Test T6: Intent validation always passes for non-COMBAT scenes."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"CHOOSE","choice_index":0}],"reason":"ok"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"ok","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -445,7 +464,9 @@ class TestSuggestionGenerator:
     def test_intent_flag_prevents_infinite_retry(self) -> None:
         """Test T6: Intent validation failed flag prevents infinite retry loop."""
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"blocked"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"blocked","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
         )
@@ -493,7 +514,9 @@ class TestSuggestionGenerator:
 
     def test_deck_summary_needs_update_is_set_on_startup_and_injected_to_runtime(self) -> None:
         pe = FakePromptEngine()
-        llm = FakeLLMClient(raw_text='{"action_list":[{"type":"WAIT"}],"reason":"ok"}')
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
         gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
         try:
             state = _state_with_deck(
@@ -552,5 +575,263 @@ class TestSuggestionGenerator:
             assert ds_fut is not None
             ds_res = ds_fut.result(timeout=2.0)
             assert getattr(ds_res, "errors", []) == []
+        finally:
+            gen.shutdown()
+
+    def test_map_summary_is_persisted_and_recomputed_only_on_map(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            state1: dict[str, Any] = _base_state(screen_type="MAP")
+            state1["game_state"]["act"] = 1
+            state1["game_state"]["floor"] = 1
+            state1["game_state"]["map"] = [{"x": 0, "y": 0, "symbol": "M", "children": []}]
+            state1["game_state"]["screen_state"] = {"next_nodes": [{"x": 0, "y": 0, "symbol": "M"}]}
+
+            _ = gen.render_prompt(state1)
+            assert pe.calls
+            _scene, _state, _knowledge, runtime1 = pe.calls[-1]
+            ms1_txt = runtime1.get("map_summary")
+            assert isinstance(ms1_txt, str) and ms1_txt.strip()
+            ms1 = json.loads(ms1_txt)
+            assert ms1.get("floor") == 1
+            assert ms1.get("act") == 1
+            assert "map_summary" in ms1
+            assert ms1.get("map_summary") == {"selected_choice_summary": {}}
+
+            # Non-MAP scene on a new floor should NOT overwrite cached summary (but wrapper floor metadata updates).
+            state2: dict[str, Any] = _base_state(screen_type="EVENT")
+            state2["game_state"]["act"] = 1
+            state2["game_state"]["floor"] = 2
+            _ = gen.render_prompt(state2)
+            _scene2, _state2, _knowledge2, runtime2 = pe.calls[-1]
+            ms2 = json.loads(str(runtime2.get("map_summary") or ""))
+            assert ms2.get("floor") == 2
+            assert ms2.get("act") == 1
+            assert ms2.get("map_summary") == {"selected_choice_summary": {}}
+
+            # Enter MAP on the new floor: should recompute now.
+            state3: dict[str, Any] = _base_state(screen_type="MAP")
+            state3["game_state"]["act"] = 1
+            state3["game_state"]["floor"] = 2
+            state3["game_state"]["choice_list"] = ["x=1"]
+            state3["game_state"]["map"] = [{"x": 1, "y": 0, "symbol": "?", "children": []}]
+            state3["game_state"]["screen_state"] = {"next_nodes": [{"x": 1, "y": 0, "symbol": "?"}]}
+            _ = gen.render_prompt(state3)
+            _scene3, _state3, _knowledge3, runtime3 = pe.calls[-1]
+            ms3 = json.loads(str(runtime3.get("map_summary") or ""))
+            assert ms3.get("floor") == 2
+            assert ms3.get("act") == 1
+            assert ms3.get("map_summary") == {"selected_choice_summary": {}}
+        finally:
+            gen.shutdown()
+
+    def test_map_selected_choice_is_written_back_after_map_choose(self) -> None:
+        """After a MAP CHOOSE, map_summary should include only selected_choice_summary."""
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick path","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            # MAP state with a single choice.
+            map_state: dict[str, Any] = _base_state(screen_type="MAP")
+            map_state["available_commands"] = ["choose", "wait"]
+            map_state["game_state"]["act"] = 1
+            map_state["game_state"]["floor"] = 18
+            map_state["game_state"]["choice_list"] = ["x=2"]
+            map_state["game_state"]["map"] = [{"x": 2, "y": 0, "symbol": "M", "children": []}]
+            map_state["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 2, "y": 0, "symbol": "M"}]
+            }
+
+            fut = gen.request_suggestion(map_state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+            assert r.action == {"type": "CHOOSE", "choice_index": 0}
+
+            # Next non-MAP state should still carry selected_choice details in map_summary.
+            combat_state: dict[str, Any] = _base_state(screen_type="NONE")
+            combat_state["game_state"]["room_phase"] = "COMBAT"
+            combat_state["game_state"]["act"] = 1
+            combat_state["game_state"]["floor"] = 19
+            combat_state["available_commands"] = ["wait"]
+
+            _ = gen.render_prompt(combat_state)
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            ms = json.loads(str(runtime.get("map_summary") or ""))
+            assert ms.get("floor") == 19  # current floor metadata
+            inner = ms.get("map_summary") or {}
+            # Only selected_choice_summary should be present under map_summary.
+            assert set(inner.keys()) == {"selected_choice_summary"}
+            scs = inner.get("selected_choice_summary")
+            assert isinstance(scs, dict)
+            assert "nearest_specials" in scs
+        finally:
+            gen.shutdown()
+
+    def test_map_selected_choice_summary_consumes_chosen_node_for_memory(self) -> None:
+        """Persisted selected_choice_summary is shifted to 'from_next_step' (children) semantics.
+
+        This prevents downstream scenes from misreading the chosen node as still upcoming
+        (e.g. choosing a REST node should not keep nearest_specials.rest=0 in memory).
+        """
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick rest","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(prompt_engine=pe, llm_client=llm, min_interval_seconds=0)
+        try:
+            # MAP state: single choice that is a REST node at (0,0).
+            map_state: dict[str, Any] = _base_state(screen_type="MAP")
+            map_state["available_commands"] = ["choose", "wait"]
+            map_state["game_state"]["act"] = 4  # act=4 => boss_ready_y=2 in map_summary.py
+            map_state["game_state"]["floor"] = 10
+            map_state["game_state"]["choice_list"] = ["x=0"]
+            map_state["game_state"]["screen_state"] = {
+                "next_nodes": [{"x": 0, "y": 0, "symbol": "R"}]
+            }
+            # Graph:
+            # R(0,0) -> M(0,1) -> { M(0,2)->Boss(0,3), E(1,2)->Boss(0,3) }
+            map_state["game_state"]["map"] = [
+                {"x": 0, "y": 0, "symbol": "R", "children": [{"x": 0, "y": 1}]},
+                {
+                    "x": 0,
+                    "y": 1,
+                    "symbol": "M",
+                    "children": [{"x": 0, "y": 2}, {"x": 1, "y": 2}],
+                },
+                {"x": 0, "y": 2, "symbol": "M", "children": [{"x": 0, "y": 3}]},
+                {"x": 1, "y": 2, "symbol": "E", "children": [{"x": 0, "y": 3}]},
+            ]
+
+            fut = gen.request_suggestion(map_state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+            assert r.action == {"type": "CHOOSE", "choice_index": 0}
+
+            # Next non-MAP state should carry the consumed/shifted summary in memory.
+            next_state: dict[str, Any] = _base_state(screen_type="REST")
+            next_state["game_state"]["act"] = 4
+            next_state["game_state"]["floor"] = 11
+            next_state["available_commands"] = ["wait"]
+
+            _ = gen.render_prompt(next_state)
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            ms = json.loads(str(runtime.get("map_summary") or ""))
+            inner = ms.get("map_summary") or {}
+            scs = inner.get("selected_choice_summary")
+            assert isinstance(scs, dict)
+
+            # 1) nearest_specials recomputed from children (so rest is NOT 0 anymore).
+            ns = scs.get("nearest_specials") or {}
+            assert isinstance(ns, dict)
+            assert ns.get("rest") is None
+            assert ns.get("elite") == 1
+
+            # 2) paths_to_next_checkpoint no longer starts with the chosen node itself.
+            paths = scs.get("paths_to_next_checkpoint") or []
+            assert isinstance(paths, list)
+            assert paths  # should have at least one path
+            first_path = paths[0]
+            assert isinstance(first_path, list)
+            assert first_path  # should not be empty after dropping start
+            assert first_path[0].get("x") == 0 and first_path[0].get("y") == 1
+
+            # 3) to_boss_max_counts subtracts the chosen node symbol contribution (R => rests-1).
+            counts = scs.get("to_boss_max_counts") or {}
+            assert isinstance(counts, dict)
+            assert counts.get("rests") == 0
+        finally:
+            gen.shutdown()
+
+    def test_render_prompt_injects_v04_knowledge_blocks_for_combat(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
+        kb = KnowledgeBase()
+        # Ensure character_knowledge is non-empty.
+        kb.archetypes["ironclad"] = {"core": {"gameplan": "Strength scaling"}}
+        # Ensure combat_knowledge_json has useful content.
+        kb.cards["strike"] = "Deal 6 damage."
+        kb.powers["strength"] = "Increase attack damage."
+        kb.powers["artifact"] = "Negate debuffs."
+
+        gen = SuggestionGenerator(
+            prompt_engine=pe,
+            llm_client=llm,
+            knowledge_base=kb,
+            min_interval_seconds=0,
+        )
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait"],
+                "game_state": {
+                    # screen_type NONE but room_phase COMBAT should infer COMBAT.
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "class": "IRONCLAD",
+                    "relics": [{"name": "Burning Blood"}],
+                    "potions": [{"id": "Potion Slot", "name": "Potion Slot"}],
+                    "combat_state": {
+                        "hand": [{"name": "Strike", "uuid": "u1"}],
+                        "player": {"powers": [{"name": "Strength"}]},
+                        "monsters": [{"intent": "ATTACK", "powers": [{"name": "Artifact"}]}],
+                    },
+                },
+            }
+            prompt = gen.render_prompt(state)
+            assert prompt is not None
+            assert pe.calls
+            _scene, _state, knowledge, _runtime = pe.calls[-1]
+
+            assert isinstance(knowledge.get("relevant_knowledge"), str)
+            assert knowledge.get("relevant_knowledge", "").strip() != ""
+            assert "Strike" in knowledge.get("relevant_knowledge", "")
+
+            assert isinstance(knowledge.get("character_knowledge"), str)
+            assert knowledge.get("character_knowledge", "").strip() != ""
+
+            assert isinstance(knowledge.get("combat_knowledge_json"), dict)
+            assert "card_descriptions" in knowledge.get("combat_knowledge_json", {})
+        finally:
+            gen.shutdown()
+
+    def test_render_prompt_injects_character_knowledge_for_non_combat(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+        )
+        kb = KnowledgeBase()
+        kb.archetypes["ironclad"] = {"core": {"gameplan": "Strength scaling"}}
+        kb.cards["strike"] = "Deal 6 damage."
+
+        gen = SuggestionGenerator(
+            prompt_engine=pe,
+            llm_client=llm,
+            knowledge_base=kb,
+            min_interval_seconds=0,
+        )
+        try:
+            state = _base_state(screen_type="MAP")
+            state["game_state"]["class"] = "IRONCLAD"
+            prompt = gen.render_prompt(state)
+            assert prompt is not None
+            assert pe.calls
+            _scene, _state, knowledge, _runtime = pe.calls[-1]
+
+            assert isinstance(knowledge.get("relevant_knowledge"), str)
+            assert isinstance(knowledge.get("character_knowledge"), str)
+            assert knowledge.get("character_knowledge", "").strip() != ""
+            # Non-combat should not inject combat_knowledge_json
+            assert "combat_knowledge_json" not in knowledge
         finally:
             gen.shutdown()

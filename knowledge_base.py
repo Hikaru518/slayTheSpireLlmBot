@@ -211,6 +211,7 @@ class KnowledgeBase:
         *,
         character: str | None = None,
         cards: list[str] | None = None,
+        powers: list[str] | None = None,
         relics: list[str] | None = None,
         potions: list[str] | None = None,
         max_items_per_category: int = 8,
@@ -224,22 +225,6 @@ class KnowledgeBase:
 
         lines: list[str] = []
 
-        if character:
-            arch = self.query_archetype(character)
-            if arch:
-                lines.append(f"archetypes[{character}]:")
-                try:
-                    lines.append(
-                        json.dumps(
-                            arch,
-                            ensure_ascii=False,
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        )[:4000]
-                    )
-                except Exception:
-                    lines.append(str(arch)[:4000])
-
         def take(xs: list[str] | None) -> list[str]:
             if not xs:
                 return []
@@ -250,6 +235,12 @@ class KnowledgeBase:
             lines.append("cards:")
             for name in picked_cards:
                 lines.append(_render_kv(name, self.query_card(name)))
+
+        picked_powers = take(powers)
+        if picked_powers:
+            lines.append("powers:")
+            for name in picked_powers:
+                lines.append(_render_kv(name, self.query_power(name)))
 
         picked_relics = take(relics)
         if picked_relics:

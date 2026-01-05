@@ -85,14 +85,15 @@ def extract_prompt_entities(state: dict[str, Any]) -> dict[str, list[str] | str 
         - cards: list of card names (hand, rewards, etc.)
         - relics: list of relic names
         - potions: list of potion names
+        - powers: list of power names (combat_state player + monsters, best-effort)
     """
 
     if not isinstance(state, dict):
-        return {"character": None, "cards": [], "relics": [], "potions": []}
+        return {"character": None, "cards": [], "powers": [], "relics": [], "potions": []}
 
     game_state = state.get(StateField.GAME_STATE.value)
     if not isinstance(game_state, dict):
-        return {"character": None, "cards": [], "relics": [], "potions": []}
+        return {"character": None, "cards": [], "powers": [], "relics": [], "potions": []}
 
     character = game_state.get("class")
     character_str = character if isinstance(character, str) else None
@@ -150,6 +151,33 @@ def extract_prompt_entities(state: dict[str, Any]) -> dict[str, list[str] | str 
 
                 potion_names.append(n.strip())
 
+    # Powers (best-effort): available primarily in combat_state.
+    power_names: list[str] = []
+    combat_state = game_state.get("combat_state")
+    if isinstance(combat_state, dict):
+        player = combat_state.get("player")
+        if isinstance(player, dict):
+            maybe_powers = player.get("powers")
+            if isinstance(maybe_powers, list):
+                for p in maybe_powers:
+                    if isinstance(p, dict):
+                        n = p.get("name")
+                        if isinstance(n, str) and n.strip():
+                            power_names.append(n.strip())
+
+        monsters = combat_state.get("monsters")
+        if isinstance(monsters, list):
+            for m in monsters:
+                if not isinstance(m, dict):
+                    continue
+                maybe_powers = m.get("powers")
+                if isinstance(maybe_powers, list):
+                    for p in maybe_powers:
+                        if isinstance(p, dict):
+                            n = p.get("name")
+                            if isinstance(n, str) and n.strip():
+                                power_names.append(n.strip())
+
     # Deduplicate while preserving order.
     def _dedup(seq: list[str]) -> list[str]:
         seen: set[str] = set()
@@ -165,6 +193,7 @@ def extract_prompt_entities(state: dict[str, Any]) -> dict[str, list[str] | str 
     return {
         "character": character_str,
         "cards": _dedup(card_names),
+        "powers": _dedup(power_names),
         "relics": _dedup(relic_names),
         "potions": _dedup(potion_names),
     }

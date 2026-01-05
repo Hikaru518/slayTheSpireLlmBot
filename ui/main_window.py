@@ -104,11 +104,11 @@ class MainWindow(tk.Tk):
         # Internal state for suggestion generation (set by gui_app.py)
         self._suggestion_generator = None
         self._current_state: dict[str, Any] | None = None
-        # v0.3: SuggestionGenerator returns a structured result with action_list/reason/errors.
+        # v0.4: SuggestionGenerator returns a structured result with action/reason/plan/errors.
         self._suggestion_future: Future[Any] | None = None
         self._deck_summary_future: Future[Any] | None = None
         self._last_suggested_action: str = ""
-        # v0.3 (breaking): keep the structured actions for manual Use + auto-run.
+        # Keep the structured actions for manual Use + auto-run.
         self._last_suggested_actions: list[dict[str, Any]] = []
         self._llm_configure_callback: Any = None
 
@@ -123,9 +123,7 @@ class MainWindow(tk.Tk):
         self._auto_run_wait_state_streak: int = 0
         # Optional trace recorder (injected by gui_app.py); used for custom auto-run events.
         self._trace_recorder: Any | None = None
-        # v0.3 T5: When COMBAT suggestion returns action_list, we execute it as a queue.
-        # We intentionally do NOT implement program-side stop rules; the LLM decides list length.
-        # Safety guards are handled by ready/in_game/scene gating.
+        # Execution model: one action per state update (COMBAT may still be queued, but v0.4 defaults to single action).
         self._auto_run_pending_commands: list[dict[str, Any]] = []
         # Deck summary retry (auto-run only): on DECK_SUMMARY error, optionally send STATE then retry once.
         self._auto_run_deck_summary_retry_pending: bool = False
@@ -965,11 +963,16 @@ class MainWindow(tk.Tk):
                 try:
                     result = self._suggestion_future.result(timeout=0)
 
-                    # v0.3: SuggestionGenerator returns a structured result:
-                    #   {"action_list": [...], "reason": "..."} (strict JSON)
-                    action_list = getattr(result, "action_list", None)
+                    # v0.4: SuggestionGenerator returns a structured result:
+                    #   {"action": {...}, "reason": "...", "plan": "..."} (strict JSON)
+                    action = getattr(result, "action", None)
                     errors = getattr(result, "errors", None)
                     reason = getattr(result, "reason", "")
+                    plan = getattr(result, "plan", "")
+
+                    acts: list[dict[str, Any]] = []
+                    if isinstance(action, dict) and action:
+                        acts = [dict(action)]
 
                     # v0.3 display: "current action" should be the concrete next command when possible.
                     current_action_display = ""
@@ -992,8 +995,8 @@ class MainWindow(tk.Tk):
                             reason = (reason + "\n\nPARSE_ERROR:\n" + err_lines).strip()
 
                     # Keep structured actions for manual Use + auto-run.
-                    if isinstance(action_list, list) and all(isinstance(x, dict) for x in action_list):
-                        self._last_suggested_actions = list(action_list)
+                    if acts and all(isinstance(x, dict) for x in acts):
+                        self._last_suggested_actions = list(acts)
                     else:
                         self._last_suggested_actions = []
 
@@ -1013,9 +1016,15 @@ class MainWindow(tk.Tk):
                             if isinstance(a, dict)
                         ]
 
+                    # Show plan in the panel (keep original fields in history payload).
+                    display_reason = str(reason or "").strip()
+                    display_plan = str(plan or "").strip()
+                    if display_plan:
+                        display_reason = (display_reason + "\n\nPLAN:\n" + display_plan).strip()
+
                     self.update_llm_suggestion(
                         current_action_display,
-                        str(reason or ""),
+                        display_reason,
                         can_use=can_use,
                         action_list_lines=action_list_lines,
                     )
@@ -1024,9 +1033,10 @@ class MainWindow(tk.Tk):
                     try:
                         mem = getattr(result, "memory", None)
                         payload = {
-                            "format": getattr(result, "format", "instruction_list_v0_3_obj"),
-                            "action_list": list(action_list) if isinstance(action_list, list) else [],
+                            "format": getattr(result, "format", "action_plan_v0_4_obj"),
+                            "action": dict(action) if isinstance(action, dict) else {},
                             "reason": str(reason or ""),
+                            "plan": str(plan or ""),
                             "errors": list(errors) if isinstance(errors, list) else [],
                             "memory": dict(mem) if isinstance(mem, dict) else None,
                         }
@@ -1056,11 +1066,6 @@ class MainWindow(tk.Tk):
                                 self._current_state is not None
                                 and self._is_combat_state(self._current_state)
                             )
-                            if isinstance(action_list, list) and all(isinstance(x, dict) for x in action_list):
-                                acts = list(action_list)
-                            else:
-                                acts = []
-
                             if not acts:
                                 self._auto_run_phase = "idle"
                                 self._auto_run_wait_state_streak = 0

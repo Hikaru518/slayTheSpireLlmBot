@@ -1,7 +1,7 @@
 # Iteration v0.3 - Technical Design（迈向 Act 2：全场景 Prompt 强化 + 可记录可复盘 + 多模型/多 Provider）
 
 - **版本号**：v0.3
-- **文档状态**：草案（Draft）
+- **文档状态**：已完成
 - **关联目标文档**：`docs/iteration_docs/iteration-v0.3-goals.md`
 - **文档时间**：2025-12-26
 
@@ -1088,6 +1088,7 @@ v0.3 **不要求向后兼容** v0.2 的 `llm_config.json`。为减少实现分�
 
 ##### T9：Qwen provider 接入
 
+- **Won't Do in this iteration**: 当前的两个模型已经足够好用了。
 - **目标**：新增 `qwen` provider 并保持 OpenAI SDK 统一调用。
 - **验收方法**：Test & Save 通过；正常生成一次建议。
 

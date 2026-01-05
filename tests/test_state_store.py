@@ -106,3 +106,19 @@ class TestStateStore:
 
         entities = state_store.extract_prompt_entities(state)
         assert entities["potions"] == ["Explosive Potion"]
+
+    def test_extract_prompt_entities_extracts_powers(self) -> None:
+        """Test 7: extract_prompt_entities() extracts/dedups powers from combat_state."""
+        state: dict[str, Any] = {
+            "game_state": {
+                "combat_state": {
+                    "player": {"powers": [{"name": "Strength"}, {"name": "Strength"}]},
+                    "monsters": [
+                        {"powers": [{"name": "Artifact"}]},
+                        {"powers": [{"name": "Artifact"}, {"name": "Vulnerable"}]},
+                    ],
+                }
+            }
+        }
+        entities = state_store.extract_prompt_entities(state)
+        assert entities["powers"] == ["Strength", "Artifact", "Vulnerable"]

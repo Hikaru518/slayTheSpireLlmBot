@@ -118,18 +118,17 @@ class TestMainWindow:
                 "ok",
                 action_list_lines=["1. POTION use 0", "2. PLAY 2 0"],
             )
-            window._llm_panel._action_list_text.configure(state="normal")
-            try:
-                txt = window._llm_panel._action_list_text.get("1.0", "end")
-            finally:
-                window._llm_panel._action_list_text.configure(state="disabled")
-            assert "1. POTION use 0" in txt
-            assert "2. PLAY 2 0" in txt
+            # v0.4+: UI no longer shows a structured Action List panel; ensure call is safe.
+            assert window._llm_panel._action_list_text is None
+            assert (
+                window._llm_panel._action_label.cget("text")
+                == "Suggested action: PLAY 2"
+            )
         finally:
             window.destroy()
 
     def test_auto_run_combat_executes_action_list_one_per_state(self) -> None:
-        """v0.3 T5: In COMBAT, auto-run should execute action_list across multiple states."""
+        """In COMBAT, auto-run should execute one suggested action per state."""
         if not _has_display():
             pytest.skip("No display detected (headless environment)")
 
@@ -173,11 +172,9 @@ class TestMainWindow:
             window.set_current_state(combat_state)
 
             class _R:
-                action_list = [
-                    {"type": "PLAY", "card_uuid": "uB"},
-                    {"type": "PLAY", "card_uuid": "uC"},
-                ]
+                action = {"type": "PLAY", "card_uuid": "uB"}
                 reason = "ok"
+                plan = "play B then reassess"
                 errors: list[str] = []
 
             fut: Future[object] = Future()
@@ -188,26 +185,11 @@ class TestMainWindow:
             window.poll_suggestion_future()
             assert sent == ["PLAY 2"]
             assert window._auto_run_phase == "waiting_next_state"
-
-            # Simulate the next state arriving: hand shrank/reindexed after playing B.
-            next_state = dict(combat_state)
-            next_state["game_state"] = dict(combat_state["game_state"])
-            next_state["game_state"]["combat_state"] = dict(combat_state["game_state"]["combat_state"])
-            next_state["game_state"]["combat_state"]["hand"] = [
-                {"name": "A", "uuid": "uA"},
-                {"name": "C", "uuid": "uC"},
-            ]
-            window.set_current_state(next_state)
-            assert sent == ["PLAY 2", "PLAY 2"]
-            assert window._auto_run_phase == "waiting_next_state"
         finally:
             window.destroy()
 
     def test_manual_use_executes_remaining_action_list_without_auto_refresh(self) -> None:
-        """Manual Use should continue executing the rest of action_list (COMBAT) one-per-state.
-
-        Manual mode should NOT automatically trigger a new LLM refresh when the list completes.
-        """
+        """Manual Use should execute the single suggested action (v0.4)."""
         if not _has_display():
             pytest.skip("No display detected (headless environment)")
 
@@ -249,34 +231,12 @@ class TestMainWindow:
             # Pretend we already have a suggestion list in UI.
             window._last_suggested_actions = [
                 {"type": "PLAY", "card_uuid": "uB"},
-                {"type": "PLAY", "card_uuid": "uC"},
             ]
 
-            # Click "Use Suggestion": should send first action and arm manual runner for the rest.
+            # Click "Use Suggestion": should send the action.
             window._on_use_suggestion_clicked()
             assert sent == ["PLAY 2"]
-            assert window._manual_run_phase == "waiting_next_state"
-
-            # Next state arrives after playing uB; uC is now at index 2.
-            next_state = dict(combat_state)
-            next_state["game_state"] = dict(combat_state["game_state"])
-            next_state["game_state"]["combat_state"] = dict(
-                combat_state["game_state"]["combat_state"]
-            )
-            next_state["game_state"]["combat_state"]["hand"] = [
-                {"name": "A", "uuid": "uA"},
-                {"name": "C", "uuid": "uC"},
-            ]
-            window.set_current_state(next_state)
-            assert sent == ["PLAY 2", "PLAY 2"]
-
-            # Next state arrives after second play: manual runner should trigger a refresh.
-            final_state = dict(next_state)
-            final_state["game_state"] = dict(next_state["game_state"])
-            final_state["game_state"]["combat_state"] = dict(next_state["game_state"]["combat_state"])
-            final_state["game_state"]["combat_state"]["hand"] = [{"name": "A", "uuid": "uA"}]
-            window.set_current_state(final_state)
-            # No auto refresh in manual mode.
+            assert window._manual_run_phase == "idle"
         finally:
             window.destroy()
 
@@ -311,8 +271,9 @@ class TestMainWindow:
                 errors: list[str] = []
 
             class _Sug:
-                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                action = {"type": "CHOOSE", "choice_index": 0}
                 reason = "pick"
+                plan = "advance"
                 errors: list[str] = []
 
             class FakeGen:
@@ -401,8 +362,9 @@ class TestMainWindow:
                 errors: list[str] = []
 
             class _Sug:
-                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                action = {"type": "CHOOSE", "choice_index": 0}
                 reason = "pick"
+                plan = "advance"
                 errors: list[str] = []
 
             class FakeGen:
@@ -569,8 +531,9 @@ class TestMainWindow:
             class _R:
                 def __init__(self, pid: str) -> None:
                     self.plan_id = pid
-                    self.action_list = [{"type": "WAIT"}]
+                    self.action = {"type": "WAIT"}
                     self.reason = "wait"
+                    self.plan = "n/a"
                     self.errors: list[str] = []
 
             for i in range(3):
@@ -615,14 +578,16 @@ class TestMainWindow:
 
             class _Wait:
                 plan_id = "p1"
-                action_list = [{"type": "WAIT"}]
+                action = {"type": "WAIT"}
                 reason = "wait"
+                plan = "n/a"
                 errors: list[str] = []
 
             class _NonWait:
                 plan_id = "p2"
-                action_list = [{"type": "CHOOSE", "choice_index": 0}]
+                action = {"type": "CHOOSE", "choice_index": 0}
                 reason = "choose"
+                plan = "advance"
                 errors: list[str] = []
 
             fut1: Future[object] = Future()

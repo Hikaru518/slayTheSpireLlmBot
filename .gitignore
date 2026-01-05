@@ -76,3 +76,4 @@ stderr.log
 
 # test
 /debug
+/scripts/replay_outputs
