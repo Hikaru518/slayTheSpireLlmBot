@@ -237,8 +237,11 @@ Notes:
 - There is a lightweight integration-ish test: `tests/test_gui_app_integration.py` (monkeypatch-based; does not require a real Tk mainloop).
 
 
-## Acknowledgements
+## Acknowledgements & References
 
 - We referenced the open-source project [`AdrianNO1/SlayTheSpireAI`](https://github.com/AdrianNO1/SlayTheSpireAI) during design and implementation. Especially the game data part  for llm knowledge.
+- For game knowledges, two main sources are
+  - Slay the Spire Reference Doc by Quincux. I find in this article: https://www.reddit.com/r/slaythespire/comments/7pl163/slay_the_spire_reference_doc_by_quincux_in_the/
+  - Slay the Spire Wiki: https://slay-the-spire.fandom.com/wiki/.
 
 

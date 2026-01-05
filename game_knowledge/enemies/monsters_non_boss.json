@@ -1,0 +1,1391 @@
+{
+    "Acid Slime (L)": {
+        "name": "Acid Slime (L)",
+        "hp_range": [
+            65,
+            69
+        ],
+        "skills": [
+            {
+                "Corrosive Spit": {
+                    "description": "Damage 11, Slimed 2*"
+                }
+            },
+            {
+                "Split": {
+                    "description": ""
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Weak 2"
+                }
+            },
+            {
+                "Tackle": {
+                    "description": "Damage 16"
+                }
+            }
+        ],
+        "notes": [
+            "Splits if HP is 50% or below",
+            "*Slimed go into the Discard Pile"
+        ],
+        "enemy_strategy": "When not splitting, approximately a 30-40-30 probability split between Corrosive Spit, Tackle, and Lick. Tackle cannot be used twice in a row, and the other moves cannot be used three times in a row."
+    },
+    "Acid Slime (M)": {
+        "name": "Acid Slime (M)",
+        "hp_range": [
+            28,
+            32
+        ],
+        "skills": [
+            {
+                "Corrosive Spit": {
+                    "description": "Damage 7, Slimed 1*"
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Weak 1"
+                }
+            },
+            {
+                "Tackle": {
+                    "description": "Damage 10"
+                }
+            }
+        ],
+        "notes": [
+            "*Slimed goes into the Discard Pile"
+        ],
+        "enemy_strategy": "When not splitting, approximately a 30-40-30 probability split between Corrosive Spit, Tackle, and Lick. Tackle cannot be used twice in a row, and the other moves cannot be used three times in a row."
+    },
+    "Acid Slime (S)": {
+        "name": "Acid Slime (S)",
+        "hp_range": [
+            8,
+            12
+        ],
+        "skills": [
+            {
+                "Tackle": {
+                    "description": "Damage 3"
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Weak 1"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "50% chance of each move on turn 1, then alternates between the two."
+    },
+    "Bear": {
+        "name": "Bear",
+        "hp_range": [
+            38,
+            42
+        ],
+        "skills": [
+            {
+                "Bear Hug": {
+                    "description": "Player's Dex -2"
+                }
+            },
+            {
+                "Maul": {
+                    "description": "Damage 18"
+                }
+            },
+            {
+                "Lunge": {
+                    "description": "Damage 9, Block 9"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Starts with Bear Hug, then alternates between Lunge and Maul."
+    },
+    "Blue Slaver": {
+        "name": "Blue Slaver",
+        "hp_range": [
+            46,
+            50
+        ],
+        "skills": [
+            {
+                "Rake": {
+                    "description": "Damage 7, Weak 1"
+                }
+            },
+            {
+                "Stab": {
+                    "description": "Damage 12"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "40% chance to use Rake, but cannot use the same move three times in a row."
+    },
+    "Book of Stabbing": {
+        "name": "Book of Stabbing",
+        "hp_range": [
+            160,
+            164
+        ],
+        "skills": [
+            {
+                "(Attack 1)": {
+                    "description": "Damage 6xT"
+                }
+            },
+            {
+                "(Attack 2)": {
+                    "description": "Damage 21"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Painful Stabs",
+            "T = (#times Attack 1 used) + 2"
+        ],
+        "enemy_strategy": "15% chance to use Attack 2, except Attack 1 cannot be used 3 times in a row, and Attack 2 cannot be used twice in a row."
+    },
+    "Byrd": {
+        "name": "Byrd",
+        "hp_range": [
+            25,
+            31
+        ],
+        "skills": [
+            {
+                "Peck": {
+                    "description": "Damage 1x5"
+                }
+            },
+            {
+                "Swoop": {
+                    "description": "Damage 12"
+                }
+            },
+            {
+                "Headbutt": {
+                    "description": "Damage 3"
+                }
+            },
+            {
+                "(Start Flying)": {
+                    "description": "Flying 3"
+                }
+            },
+            {
+                "(Stunned)": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Caw": {
+                    "description": "Strength 1"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Flying 3"
+        ],
+        "enemy_strategy": "Cannot use Swoop on turn 1. When flying, has a 50-20-30 split between Peck, Swoop, and Caw. Peck cannot be used three times in a row and Swoop and Caw cannot be used twice in a row. When knocked down, is stunned, then uses Headbutt, and then starts flying again."
+    },
+    "Centurion": {
+        "name": "Centurion",
+        "hp_range": [
+            76,
+            80
+        ],
+        "skills": [
+            {
+                "Slash": {
+                    "description": "Damage 12"
+                }
+            },
+            {
+                "Fury": {
+                    "description": "Damage 6x3"
+                }
+            },
+            {
+                "(Defend)": {
+                    "description": "Ally Block 15"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "While the Mystic is alive, either uses Defend on the Mystic or Slash (about 35-65 probability split). Once the Mystic dies, Defend is replaced by Fury. Uses Defend on itself if was about to use Defend and the Mystic dies. Cannot use any move three times in a row."
+    },
+    "Chosen": {
+        "name": "Chosen",
+        "hp_range": [
+            95,
+            99
+        ],
+        "skills": [
+            {
+                "Poke": {
+                    "description": "Damage 5x2"
+                }
+            },
+            {
+                "Zap": {
+                    "description": "Damage 18"
+                }
+            },
+            {
+                "Debilitate": {
+                    "description": "Damage 10, Vuln 2"
+                }
+            },
+            {
+                "Drain": {
+                    "description": "Weak 3, Strength 3"
+                }
+            },
+            {
+                "Hex": {
+                    "description": "Hex 1"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always starts with Poke, followed by Hex. Then alternates between using either Debilitate or Drain (50% chance each), and using either Zap or Poke (40% Zap, 60% Poke)."
+    },
+    "Cultist": {
+        "name": "Cultist",
+        "hp_range": [
+            48,
+            54
+        ],
+        "skills": [
+            {
+                "Incantation": {
+                    "description": "Ritual 3"
+                }
+            },
+            {
+                "Dark Strike": {
+                    "description": "Damage 6"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "First uses Incantation, then repeats Dark Strike."
+    },
+    "Darkling": {
+        "name": "Darkling",
+        "hp_range": [
+            48,
+            56
+        ],
+        "skills": [
+            {
+                "Nip": {
+                    "description": "Damage D"
+                }
+            },
+            {
+                "Chomp": {
+                    "description": "Damage 8x2"
+                }
+            },
+            {
+                "Harden": {
+                    "description": "Block 12"
+                }
+            },
+            {
+                "(Unknown)": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Reincarnate": {
+                    "description": "Revive at 50% HP"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Life Link",
+            "D is randomly chosen between 7 and 11 at the beginning of the fight."
+        ],
+        "enemy_strategy": "On turn 1, 50% chance of either Nip or Harden. Afterwards, has a 30-40-30 split between Nip, Chomp, and Harden, but  Harden and Chomp both cannot be used twice in a row, and Nip cannot be used three times in a row. The middle Darkling cannot Chomp and has a 50-50 split instead. When \"half-dead\", uses Unknown, followed by Reincarnate."
+    },
+    "Exploder": {
+        "name": "Exploder",
+        "hp_range": [
+            30,
+            30
+        ],
+        "skills": [
+            {
+                "(Attack)": {
+                    "description": "Damage 9"
+                }
+            },
+            {
+                "(Unknown)": {
+                    "description": "Explode during turn"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Explode 3",
+            "Explode deals 30 damage"
+        ],
+        "enemy_strategy": "Attacks twice, and then explodes."
+    },
+    "Fat Gremlin": {
+        "name": "Fat Gremlin",
+        "hp_range": [
+            13,
+            17
+        ],
+        "skills": [
+            {
+                "Smash": {
+                    "description": "Damage 4, Weak 1"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": ""
+    },
+    "Fungi Beast": {
+        "name": "Fungi Beast",
+        "hp_range": [
+            22,
+            28
+        ],
+        "skills": [
+            {
+                "Grow": {
+                    "description": "Strength 3"
+                }
+            },
+            {
+                "Bite": {
+                    "description": "Damage 6"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Spore Cloud 2"
+        ],
+        "enemy_strategy": "60% chance of Bite, but cannot use Bite 3 times in a row or Buff twice in a row."
+    },
+    "Giant Head": {
+        "name": "Giant Head",
+        "hp_range": [
+            500,
+            500
+        ],
+        "skills": [
+            {
+                "Count": {
+                    "description": "Damage 13"
+                }
+            },
+            {
+                "It Is Time": {
+                    "description": "Damage 30 + T"
+                }
+            },
+            {
+                "Glare": {
+                    "description": "Weak 1"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Slow",
+            "T starts at 0 and increases by 5 every time Attack 2 is used (up to 30)"
+        ],
+        "enemy_strategy": "For the first 4 turns, has a 50-50 split between Count and Glare, but cannot use either move three times in a row. Afterwards, repeats It Is Time."
+    },
+    "Gremlin Leader": {
+        "name": "Gremlin Leader",
+        "hp_range": [
+            140,
+            148
+        ],
+        "skills": [
+            {
+                "Rally!": {
+                    "description": "Summon 2 Gremlins"
+                }
+            },
+            {
+                "Stab": {
+                    "description": "Damage 6x3"
+                }
+            },
+            {
+                "Encourage": {
+                    "description": "Party Strength 3, Minions Block 6"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "With 0 allies, has a 75-25 split between Rally and Stab. With 1 ally, has a 50-50 split between Rally and Stab if the last move was Encourage, and a 62.5-37.5 split between Rally and Encourage if the last move was Stab. With >1 ally, has a 66-34 split between Encourage and Stab. Cannot use any move twice in a row."
+    },
+    "Gremlin Nob": {
+        "name": "Gremlin Nob",
+        "hp_range": [
+            82,
+            86
+        ],
+        "skills": [
+            {
+                "Skull Bash": {
+                    "description": "Damage 6, Vuln 2"
+                }
+            },
+            {
+                "Rush": {
+                    "description": "Damage 14"
+                }
+            },
+            {
+                "Bellow": {
+                    "description": "Anger 2"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always starts with Bellow. Afterwards, has a 33-67 split between Skull Bash and Rush, but cannot use Rush 3 times in a row."
+    },
+    "Gremlin Wizard": {
+        "name": "Gremlin Wizard",
+        "hp_range": [
+            21,
+            25
+        ],
+        "skills": [
+            {
+                "Charging": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Ultimate Blast": {
+                    "description": "Damage 25"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Charges for 2 turns, and then uses Ultimate Blast. Afterwards, charges 3 turns and then uses Ultimate Blast, repeating until dead."
+    },
+    "Jaw Worm": {
+        "name": "Jaw Worm",
+        "hp_range": [
+            40,
+            44
+        ],
+        "skills": [
+            {
+                "Bellow": {
+                    "description": "Strength 3, Block 6"
+                }
+            },
+            {
+                "Thrash": {
+                    "description": "Damage 7, Block 5"
+                }
+            },
+            {
+                "Chomp": {
+                    "description": "Damage 11"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always starts with Chomp. Afterwards, has a 45-30-25 split between Bellow, Thrash and Chomp, but cannot use Thrash three times in a row or Chomp or Bellow twice in a row."
+    },
+    "Jaw Worm (Hard Version)": {
+        "name": "Jaw Worm (Hard Version)",
+        "hp_range": [
+            40,
+            44
+        ],
+        "skills": [
+            {
+                "Bellow": {
+                    "description": "Strength 3, Block 6"
+                }
+            },
+            {
+                "Thrash": {
+                    "description": "Damage 7, Block 5"
+                }
+            },
+            {
+                "Chomp": {
+                    "description": "Damage 11"
+                }
+            }
+        ],
+        "notes": [
+            "Starts with the bonuses of Bellow"
+        ],
+        "enemy_strategy": "Has a 45-30-25 split between Bellow, Thrash and Chomp, but cannot use Thrash three times in a row or Chomp or Bellow twice in a row."
+    },
+    "Lagavulin": {
+        "name": "Lagavulin",
+        "hp_range": [
+            109,
+            111
+        ],
+        "skills": [
+            {
+                "Siphon Soul": {
+                    "description": "Player's Strength,Dex -1"
+                }
+            },
+            {
+                "(Attack)": {
+                    "description": "Damage 18"
+                }
+            },
+            {
+                "(Sleep)": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "(Stunned)": {
+                    "description": "Skip Turn"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Block 8",
+            "Innate Metallicize 8",
+            "Wakes up in 3 turns or from damage",
+            "Loses 8 Metallicize when awoken"
+        ],
+        "enemy_strategy": "After waking up, cycles in the order of Attack -> Attack -> Siphon Soul."
+    },
+    "Looter": {
+        "name": "Looter",
+        "hp_range": [
+            44,
+            48
+        ],
+        "skills": [
+            {
+                "Lunge": {
+                    "description": "Damage 12"
+                }
+            },
+            {
+                "Mug": {
+                    "description": "Damage 10"
+                }
+            },
+            {
+                "Smoke Bomb": {
+                    "description": "Block 6"
+                }
+            },
+            {
+                "Escape": {
+                    "description": "Leave Combat"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Thievery 15"
+        ],
+        "enemy_strategy": "First, uses Mug twice. Then, has a 50% chance to use Lunge. Either after Lunge or in place of Lunge, uses Smoke Bomb, followed by Escape."
+    },
+    "Louse (Red)": {
+        "name": "Louse (Red)",
+        "hp_range": [
+            10,
+            15
+        ],
+        "skills": [
+            {
+                "Grow": {
+                    "description": "Strength 3"
+                }
+            },
+            {
+                "Bite": {
+                    "description": "Damage D"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Curl Up C, where C is random between 3 and 7. D is randomly chosen between 5 and 7 at the beginning of the fight."
+        ],
+        "enemy_strategy": "25% chance of Grow and 75% of Bite, but cannot use the same move 3 times in a row."
+    },
+    "Louse (Green)": {
+        "name": "Louse (Green)",
+        "hp_range": [
+            11,
+            17
+        ],
+        "skills": [
+            {
+                "Spit Web": {
+                    "description": "Weak 2"
+                }
+            },
+            {
+                "Bite": {
+                    "description": "Damage D"
+                }
+            }
+        ],
+        "notes": [
+            "See above"
+        ],
+        "enemy_strategy": "25% chance of Spit Web and 75% of Bite, but cannot use the same move 3 times in a row."
+    },
+    "Mad Gremlin": {
+        "name": "Mad Gremlin",
+        "hp_range": [
+            20,
+            24
+        ],
+        "skills": [
+            {
+                "Scratch": {
+                    "description": "Damage 4"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Angry 1"
+        ],
+        "enemy_strategy": ""
+    },
+    "The Maw": {
+        "name": "The Maw",
+        "hp_range": [
+            300,
+            300
+        ],
+        "skills": [
+            {
+                "Roar": {
+                    "description": "Weak 3, Frail 3"
+                }
+            },
+            {
+                "Drool": {
+                    "description": "Strength 3"
+                }
+            },
+            {
+                "Slam": {
+                    "description": "Damage 25"
+                }
+            },
+            {
+                "Nom": {
+                    "description": "Damage 5xT"
+                }
+            }
+        ],
+        "notes": [
+            "T = Turn Number / 2, rounded up."
+        ],
+        "enemy_strategy": "Always starts with Roar. Afterwards and after using Drool, has a 50-50 split between Slam and Nom. If used Slam, then has a 50-50 split between Nom and Drool. Always uses Drool after Nom."
+    },
+    "Mugger": {
+        "name": "Mugger",
+        "hp_range": [
+            48,
+            52
+        ],
+        "skills": [
+            {
+                "Lunge": {
+                    "description": "Damage 16"
+                }
+            },
+            {
+                "Mug": {
+                    "description": "Damage 10"
+                }
+            },
+            {
+                "Smoke Bomb": {
+                    "description": "Block 11"
+                }
+            },
+            {
+                "Escape": {
+                    "description": "Leave Combat"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Thievery 15"
+        ],
+        "enemy_strategy": "First, uses Mug twice. Then, has a 50% chance to use Lunge. Either after Lunge or in place of Lunge, uses Smoke Bomb, followed by Escape."
+    },
+    "Mystic": {
+        "name": "Mystic",
+        "hp_range": [
+            48,
+            56
+        ],
+        "skills": [
+            {
+                "(Heal)": {
+                    "description": "Party Heal 16"
+                }
+            },
+            {
+                "(Buff)": {
+                    "description": "Party Strength 2"
+                }
+            },
+            {
+                "(Attack Debuff)": {
+                    "description": "Damage 8, Frail 2"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "If there is 16 HP to heal, uses Heal (up to twice in a row). Otherwise, has a 60% chance of attacking and a 40% chance of buffing, but Attack and Buff cannot happen three times in a row."
+    },
+    "Nemesis": {
+        "name": "Nemesis",
+        "hp_range": [
+            185,
+            185
+        ],
+        "skills": [
+            {
+                "(Debuff)": {
+                    "description": "Burn 3*"
+                }
+            },
+            {
+                "(Attack)": {
+                    "description": "Damage 6x3"
+                }
+            },
+            {
+                "Scythe": {
+                    "description": "Damage 45"
+                }
+            }
+        ],
+        "notes": [
+            "Every second turn, gains 1 Intangible",
+            "*Burns go into the Discard Pile"
+        ],
+        "enemy_strategy": "On turn 1, has a 50% chance of using the Burn or Triple Attack. Afterwards, has approximately a (35/35/30) probability split between the three moves (Burn/Triple Attack/Scythe), except Scythe and Burn cannot be used twice in a row, and Triple Attack cannot be used three times in a row."
+    },
+    "Orb Walker": {
+        "name": "Orb Walker",
+        "hp_range": [
+            90,
+            96
+        ],
+        "skills": [
+            {
+                "Laser": {
+                    "description": "Damage 10, Burn 2*"
+                }
+            },
+            {
+                "Claw": {
+                    "description": "Damage 15"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Strength Up 3",
+            "*Attack Debuff puts 1 Burn in Draw Pile and 1 Burn in Discard Pile"
+        ],
+        "enemy_strategy": "Has a 60-40 split between Laser and Claw, but neither move can be used three times in a row."
+    },
+    "Pointy": {
+        "name": "Pointy",
+        "hp_range": [
+            30,
+            30
+        ],
+        "skills": [
+            {
+                "(Attack)": {
+                    "description": "Damage 5x2"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": ""
+    },
+    "Red Slaver": {
+        "name": "Red Slaver",
+        "hp_range": [
+            46,
+            50
+        ],
+        "skills": [
+            {
+                "Stab": {
+                    "description": "Damage 13"
+                }
+            },
+            {
+                "Scrape": {
+                    "description": "Damage 8, Vuln 1"
+                }
+            },
+            {
+                "Entangle": {
+                    "description": "Entangle 1"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always starts with Stab. Then, has a 25% chance of using Entangle until it is used. If Entangle has not been used yet, cycles in the order of Scrape -> Scrape -> Stab. Otherwise, 45% chance of Stab and 55% chance of Scrape, except Stab and Scrape cannot be used 3 times in a row."
+    },
+    "Reptomancer": {
+        "name": "Reptomancer",
+        "hp_range": [
+            180,
+            190
+        ],
+        "skills": [
+            {
+                "Snake Strike": {
+                    "description": "Damage 13x2, Weak 1"
+                }
+            },
+            {
+                "Big Bite": {
+                    "description": "Damage 30"
+                }
+            },
+            {
+                "Summon": {
+                    "description": "Spawn a Dagger"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always starts with Summon. Otherwise, has an approximately equal chance of using all 3 moves, except cannot use Snake Strike twice in a row, Summon 3 times in a row, or Big Bite twice in a row. Cannot use Summon with 4 Daggers in play (will use the Snake Strike instead)."
+    },
+    "Dagger": {
+        "name": "Dagger",
+        "hp_range": [
+            20,
+            25
+        ],
+        "skills": [
+            {
+                "Stab": {
+                    "description": "Damage 9, Wound 1*"
+                }
+            },
+            {
+                "Explode": {
+                    "description": "Damage 25, Self Damage 25"
+                }
+            }
+        ],
+        "notes": [
+            "*Wounds go into the Discard Pile"
+        ],
+        "enemy_strategy": "Uses Stab, then explodes."
+    },
+    "Repulsor": {
+        "name": "Repulsor",
+        "hp_range": [
+            29,
+            35
+        ],
+        "skills": [
+            {
+                "(Attack)": {
+                    "description": "Damage 11"
+                }
+            },
+            {
+                "(Debuff)": {
+                    "description": "Daze 2*"
+                }
+            }
+        ],
+        "notes": [
+            "*Dazes go into the Draw Pile"
+        ],
+        "enemy_strategy": "20% chance of Attack, and 80% chance of Debuff. Cannot use Attack twice in a row."
+    },
+    "Romeo": {
+        "name": "Romeo",
+        "hp_range": [
+            35,
+            39
+        ],
+        "skills": [
+            {
+                "Mock": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Agonizing Slash": {
+                    "description": "Damage 10, Weak 2"
+                }
+            },
+            {
+                "Cross Slash": {
+                    "description": "Damage 15"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Starts with Mock (Unknown Move), then alternates between Agonizing Slash and Cross Slash."
+    },
+    "Sentry": {
+        "name": "Sentry",
+        "hp_range": [
+            38,
+            42
+        ],
+        "skills": [
+            {
+                "Beam": {
+                    "description": "Damage 9"
+                }
+            },
+            {
+                "Bolt": {
+                    "description": "Daze 2*"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 1",
+            "*Dazes go into the Discard Pile"
+        ],
+        "enemy_strategy": "In a 3-Sentry encounter, the Sentries start with Bolt/Beam/Bolt. In the Sentry + Spheric Guardian encounter, the Sentry starts with Bolt. Always alternates between the two moves."
+    },
+    "Shelled Parasite": {
+        "name": "Shelled Parasite",
+        "hp_range": [
+            68,
+            72
+        ],
+        "skills": [
+            {
+                "Double Strike": {
+                    "description": "Damage 6x2"
+                }
+            },
+            {
+                "Suck": {
+                    "description": "Lifesteal 10"
+                }
+            },
+            {
+                "Fell": {
+                    "description": "Damage 18, Frail 2"
+                }
+            },
+            {
+                "(Stunned)": {
+                    "description": "Skip Turn"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Plated Armor 14",
+            "Stunned if Plated Armor is broken"
+        ],
+        "enemy_strategy": "Cannot use Fell on turn 1. Has a 40-40-20 split between Double Strike, Suck, and Fell, but Double Strike and Suck cannot be used three times in a row and Fell cannot be used twice in a row."
+    },
+    "Shield Gremlin": {
+        "name": "Shield Gremlin",
+        "hp_range": [
+            12,
+            15
+        ],
+        "skills": [
+            {
+                "Protect": {
+                    "description": "Ally Block 7"
+                }
+            },
+            {
+                "Shield Bash": {
+                    "description": "Damage 6"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Protects random allies until none remain, then uses Shield Bash."
+    },
+    "Snake Plant": {
+        "name": "Snake Plant",
+        "hp_range": [
+            75,
+            79
+        ],
+        "skills": [
+            {
+                "Enfeebling Spores": {
+                    "description": "Frail 2, Weak 2"
+                }
+            },
+            {
+                "Chomp": {
+                    "description": "Damage 7x3"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Malleable 3"
+        ],
+        "enemy_strategy": "65% chance of Chomp and 35% chance of Enfeebling Spores, except Chomp cannot happen 3 times in a row and Enfeebling Spores cannot happen twice in a row."
+    },
+    "Sneaky Gremlin": {
+        "name": "Sneaky Gremlin",
+        "hp_range": [
+            10,
+            14
+        ],
+        "skills": [
+            {
+                "Puncture": {
+                    "description": "Damage 9"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": ""
+    },
+    "Snecko": {
+        "name": "Snecko",
+        "hp_range": [
+            114,
+            120
+        ],
+        "skills": [
+            {
+                "Perplexing Glare": {
+                    "description": "Confuse"
+                }
+            },
+            {
+                "Tail Whip": {
+                    "description": "Damage 8, Vuln 2"
+                }
+            },
+            {
+                "Bite": {
+                    "description": "Damage 15"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Starts with Perplexing Glare. Then, 40% chance of Tail Whip and 60% chance of Bite, but cannot use Bite 3 times in a row."
+    },
+    "Spheric Guardian": {
+        "name": "Spheric Guardian",
+        "hp_range": [
+            20,
+            20
+        ],
+        "skills": [
+            {
+                "Activate": {
+                    "description": "Block 25"
+                }
+            },
+            {
+                "(Attack Debuff)": {
+                    "description": "Damage 10, Frail 5"
+                }
+            },
+            {
+                "Slam": {
+                    "description": "Damage 10x2"
+                }
+            },
+            {
+                "Harden": {
+                    "description": "Damage 10, Block 15"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Barricade",
+            "Innate Block 40",
+            "Innate Artifact 3"
+        ],
+        "enemy_strategy": "First, uses Activate, followed by Attack Debuff. Afterwards, alternates between Slam and Harden."
+    },
+    "Spiker": {
+        "name": "Spiker",
+        "hp_range": [
+            42,
+            56
+        ],
+        "skills": [
+            {
+                "(Attack)": {
+                    "description": "Damage 7"
+                }
+            },
+            {
+                "(Buff)": {
+                    "description": "Thorns 2"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Thorns 3"
+        ],
+        "enemy_strategy": "50% chance of each action, but cannot use Attack twice in a row. Cannot use (Buff) once it has been used 6 times and will otherwise use Attack."
+    },
+    "Spike Slime (L)": {
+        "name": "Spike Slime (L)",
+        "hp_range": [
+            64,
+            70
+        ],
+        "skills": [
+            {
+                "Flame Tackle": {
+                    "description": "Damage 16, Slimed 2*"
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Frail 2"
+                }
+            },
+            {
+                "Split": {
+                    "description": ""
+                }
+            }
+        ],
+        "notes": [
+            "Splits if HP is 50% or below",
+            "*Slimed go into the Discard Pile"
+        ],
+        "enemy_strategy": "Has (30-70) probability split between Flame Tackle and Lick, though neither can be used three times in a row."
+    },
+    "Spike Slime (M)": {
+        "name": "Spike Slime (M)",
+        "hp_range": [
+            28,
+            32
+        ],
+        "skills": [
+            {
+                "Flame Tackle": {
+                    "description": "Damage 8, Slimed 1*"
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Frail 1"
+                }
+            }
+        ],
+        "notes": [
+            "*Slimed goes into the Discard Pile"
+        ],
+        "enemy_strategy": "Same AI as Spike Slime (L)"
+    },
+    "Spike Slime (S)": {
+        "name": "Spike Slime (S)",
+        "hp_range": [
+            10,
+            14
+        ],
+        "skills": [
+            {
+                "Tackle": {
+                    "description": "Damage 5"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": ""
+    },
+    "Spire Growth": {
+        "name": "Spire Growth",
+        "hp_range": [
+            170,
+            170
+        ],
+        "skills": [
+            {
+                "Quick Tackle": {
+                    "description": "Damage 16"
+                }
+            },
+            {
+                "Smash": {
+                    "description": "Damage 22"
+                }
+            },
+            {
+                "Constrict": {
+                    "description": "Constrict 10"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Has a 50% chance to use Quick Tackle and 50% chance to Constrict. If Constrict was used last turn or the player is already Constricted, uses Smash instead of Constrict. Cannot use either attack three times in a row."
+    },
+    "Spire Shield": {
+        "name": "Spire Shield",
+        "hp_range": [
+            110,
+            110
+        ],
+        "skills": [
+            {
+                "Bash": {
+                    "description": "Damage 12, Stat* -1"
+                }
+            },
+            {
+                "Fortify": {
+                    "description": "Team Block 30"
+                }
+            },
+            {
+                "Smash": {
+                    "description": "Damage 34, Block X"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 1",
+            "*If you have an orb slot, 50% Stat is Focus. Otherwise, Stat is Strength.",
+            "X = Damage output"
+        ],
+        "enemy_strategy": "Every 3 turns, starting from turn 3, uses Smash. Otherwise, has an equal chance of either using Bash followed by Fortify or Fortify followed by Bash."
+    },
+    "Spire Spear": {
+        "name": "Spire Spear",
+        "hp_range": [
+            160,
+            160
+        ],
+        "skills": [
+            {
+                "Burn Strike": {
+                    "description": "Damage 5x2, Burn 2*"
+                }
+            },
+            {
+                "Piercer": {
+                    "description": "Team Strength 2"
+                }
+            },
+            {
+                "Skewer": {
+                    "description": "Damage 10x3"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 1",
+            "*Burns go into the Discard Pile"
+        ],
+        "enemy_strategy": "Always starts with Burn Strike. Every 3 turns, starting from turn 2, uses Skewer. Otherwise, has an equal chance to either use Burn Strike followed by Piercer or Piercer followed by Burn Strike."
+    },
+    "Taskmaster": {
+        "name": "Taskmaster",
+        "hp_range": [
+            54,
+            60
+        ],
+        "skills": [
+            {
+                "Scouring Whip": {
+                    "description": "Damage 7, Wound 1*"
+                }
+            }
+        ],
+        "notes": [
+            "*Wounds go into the Discard Pile"
+        ],
+        "enemy_strategy": ""
+    },
+    "Transient": {
+        "name": "Transient",
+        "hp_range": [
+            999,
+            999
+        ],
+        "skills": [
+            {
+                "(Attack)": {
+                    "description": "Damage 30 + X"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Fading 5",
+            "Innate Shifting",
+            "X = 10 * (Turn Number - 1)"
+        ],
+        "enemy_strategy": ""
+    },
+    "Writhing Mass": {
+        "name": "Writhing Mass",
+        "hp_range": [
+            160,
+            160
+        ],
+        "skills": [
+            {
+                "(Mega Debuff)": {
+                    "description": "Cursed: Parasite"
+                }
+            },
+            {
+                "(Attack Defend)": {
+                    "description": "Damage 15, Block 16"
+                }
+            },
+            {
+                "(Attack Debuff)": {
+                    "description": "Dmg 10,Weak+Vuln 2"
+                }
+            },
+            {
+                "(Attack 1)": {
+                    "description": "Damage 7x3"
+                }
+            },
+            {
+                "(Attack 2)": {
+                    "description": "Damage 32"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Malleable 3",
+            "Innate Reactive",
+            "The Parasite Curse only affects future combats."
+        ],
+        "enemy_strategy": "For the first move, has an approximately equal chance of using Attack 1, Attack 2, and Attack Debuff. Then, has about a 10-30-20-30-10 split between Mega Debuff, Attack Defend, Attack Debuff, Attack 1, and Attack 2, but can only use Mega Debuff once each combat. The same move cannot be used (or rerolled) twice in a row."
+    }
+}

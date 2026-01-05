@@ -1,0 +1,541 @@
+{
+    "Awakened One": {
+        "Awakened One - Stage 1": {
+            "name": "Awakened One - Stage 1",
+            "hp_range": [
+                300,
+                300
+            ],
+            "skills": [
+                {
+                    "Soul Strike": {
+                        "description": "Damage 6x4"
+                    }
+                },
+                {
+                    "Slash": {
+                        "description": "Damage 20"
+                    }
+                },
+                {
+                    "Rebirth": {
+                        "description": "Start Stage 2"
+                    }
+                }
+            ],
+            "notes": [
+                "Spawns with 2 cultists",
+                "Innate Regen 10",
+                "Innate Curiosity 1"
+            ],
+            "enemy_strategy": "Always begins with Slash. Afterwards, has a 25% chance of using Soul Strike and a 75% chance of Slash, except Soul Strike cannot be used twice in a row and slash cannot be used three times in a row. Becomes \"half dead\" and uses Rebirth upon hitting 0 hp."
+        },
+        "Awakened One - Stage 2": {
+            "name": "Awakened One - Stage 2",
+            "hp_range": [
+                300,
+                300
+            ],
+            "skills": [
+                {
+                    "Dark Echo": {
+                        "description": "Damage 40"
+                    }
+                },
+                {
+                    "Sludge": {
+                        "description": "Damage 18, Void 1*"
+                    }
+                },
+                {
+                    "Tackle": {
+                        "description": "Damage 10x3"
+                    }
+                }
+            ],
+            "notes": [
+                "Spawns with 2 cultists",
+                "Cleanses all debuffs for stage 2",
+                "Loses Curiosity",
+                "*Void goes into the Draw Pile"
+            ],
+            "enemy_strategy": "Always begins with Dark Echo. Afterwards, has a 50% chance of using Sludge or Tackle, except neither can be used three times in a row."
+        }
+    },
+    "Bronze Automaton": {
+        "name": "Bronze Automaton",
+        "hp_range": [
+            300,
+            300
+        ],
+        "skills": [
+            {
+                "Spawn Orbs": {
+                    "description": "Summons 2 Bronze Orbs"
+                }
+            },
+            {
+                "HYPER BEAM": {
+                    "description": "Damage 45"
+                }
+            },
+            {
+                "Stunned": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Boost": {
+                    "description": "Strength 3, Block 9"
+                }
+            },
+            {
+                "Flail": {
+                    "description": "Damage 7x2"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 3"
+        ],
+        "enemy_strategy": "Deterministic order. First, uses Spawn Orbs. Afterwards, cycles in the order of Flail -> Boost -> Flail -> Boost -> HYPER BEAM -> Stunned."
+    },
+    "Bronze Orb": {
+        "name": "Bronze Orb",
+        "hp_range": [
+            52,
+            58
+        ],
+        "skills": [
+            {
+                "Support Beam": {
+                    "description": "Block Bronze Automaton 12"
+                }
+            },
+            {
+                "Beam": {
+                    "description": "Damage 8"
+                }
+            },
+            {
+                "Stasis": {
+                    "description": "Steal Card"
+                }
+            }
+        ],
+        "notes": [
+            "Stasis always steals a random card of the highest rarity in your draw pile (or discard pile, if the draw pile is empty)."
+        ],
+        "enemy_strategy": "Has a 75% chance of using Stasis until it has been used. Otherwise, has a 70% chance of using Support Beam and 30% chance of using Beam, but cannot use the same move 3 times in a row."
+    },
+    "The Champ": {
+        "The Champ - Normal": {
+            "name": "The Champ - Normal",
+            "hp_range": [
+                420,
+                420
+            ],
+            "skills": [
+                {
+                    "Face Slap": {
+                        "description": "Damage 12, Frail + Vuln 2"
+                    }
+                },
+                {
+                    "Taunt": {
+                        "description": "Weak + Vuln 2"
+                    }
+                },
+                {
+                    "Defensive Stance": {
+                        "description": "Block 15, Metallicize 5"
+                    }
+                },
+                {
+                    "Gloat": {
+                        "description": "Strength 2"
+                    }
+                },
+                {
+                    "Heavy Slash": {
+                        "description": "Damage 16"
+                    }
+                }
+            ],
+            "notes": [
+                "Enrages when reaching below 50% hp (no indicator)"
+            ],
+            "enemy_strategy": "Every 4 turns, uses Taunt. Otherwise, approximately (15/15/25/45) probability split between (Defensive Stance/Gloat/Face Slap/Heavy Slash). No move can be used twice in a row, and Defensive Stance cannot be used more than 2 times, total (this applies to enraged too). When attempting to use an invalid move, will use the next move in the order of Defensive Stance -> Gloat -> Face Slap -> Heavy Slash -> Face Slap (instead of even probability distribution)."
+        },
+        "The Champ - Enraged (below 50% HP)": {
+            "name": "The Champ",
+            "hp_range": [
+                420,
+                420
+            ],
+            "skills": [
+                {
+                    "Anger": {
+                        "description": "Cleanse Debuffs, Strength 6"
+                    }
+                },
+                {
+                    "Execute": {
+                        "description": "Damage 10x2"
+                    }
+                },
+                {
+                    "Defensive Stance": {
+                        "description": "See above"
+                    }
+                },
+                {
+                    "Gloat": {
+                        "description": "See above"
+                    }
+                },
+                {
+                    "Heavy Slash": {
+                        "description": "See above"
+                    }
+                },
+                {
+                    "Face Slap": {
+                        "description": "See above"
+                    }
+                }
+            ],
+            "notes": [
+                "Enrages when reaching below 50% hp (no indicator)"
+            ],
+            "enemy_strategy": "First, uses Anger. Then, next turn and every three turns thereafter, uses Execute. Otherwise, approximately a (15/15/25/45) probability split between (Defensive Stance/Gloat/Face Slap/Heavy Slash). When attempting to use an invalid move, will use the next move in the order of Defensive Stance -> Gloat -> Face Slap -> Heavy Slash -> Face Slap (instead of even probability distribution)."
+        }
+    },
+    "The Collector": {
+        "name": "The Collector",
+        "hp_range": [
+            282,
+            282
+        ],
+        "skills": [
+            {
+                "Spawn": {
+                    "description": "Spawn 2 Torch Heads"
+                }
+            },
+            {
+                "Revive": {
+                    "description": "Spawn Torch Heads in empty slots (max 2)"
+                }
+            },
+            {
+                "Buff": {
+                    "description": "Block 15, Team Str 3"
+                }
+            },
+            {
+                "(Mega Debuff)": {
+                    "description": "Weak + Vuln + Frail 3"
+                }
+            },
+            {
+                "Fireball": {
+                    "description": "Damage 18"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": "Always begins with Spawn. On turn 4, always uses the Mega Debuff. Otherwise, if a Torch Head is dead, has approximately a (25/45/30) probability split between (Revive/Fireball/Buff). If all Torch Heads are alive, the split becomes (70/30) between (Fireball/Buff). Cannot use Revive or Buff twice in a row, or Fireball three times in a row."
+    },
+    "Torch Head": {
+        "name": "Torch Head",
+        "hp_range": [
+            38,
+            40
+        ],
+        "skills": [
+            {
+                "Tackle": {
+                    "description": "Damage 7"
+                }
+            }
+        ],
+        "notes": [],
+        "enemy_strategy": ""
+    },
+    "Corrupt Heart": {
+        "name": "Corrupt Heart",
+        "hp_range": [
+            750,
+            750
+        ],
+        "skills": [
+            {
+                "Blood Shots": {
+                    "description": "Damage 2x12"
+                }
+            },
+            {
+                "Echo": {
+                    "description": "Damage 40"
+                }
+            },
+            {
+                "Debilitate": {
+                    "description": "Vuln + Weak + Frail 2, All Status cards 1*"
+                }
+            },
+            {
+                "(Buff)": {
+                    "description": "Cleanse Strength Down, Strength 2, Additional Buff**"
+                }
+            },
+            {
+                "**List of Additional Buffs:": {
+                    "description": "First Buff: Artifact 2"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Invincible 300",
+            "Innate Beat of Death 1",
+            "Second Buff: Beat of Death 1",
+            "*All Status cards go into the Draw Pile",
+            "Third Buff: Painful Stabs",
+            "Fourth Buff: Strength 10",
+            "Fifth+ Buff: Strength 50"
+        ],
+        "enemy_strategy": "Always begins with Debilitate. Every 3 turns, starting from turn 4, uses Buff. Otherwise, has an equal chance of either using Blood Shots followed by Echo or Echo followed by Blood Shots."
+    },
+    "Donu": {
+        "name": "Donu",
+        "hp_range": [
+            250,
+            250
+        ],
+        "skills": [
+            {
+                "Circle of Power": {
+                    "description": "Team Strength 3"
+                }
+            },
+            {
+                "Beam": {
+                    "description": "Damage 10x2"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 2"
+        ],
+        "enemy_strategy": "Always begins by using Circle of Power, and then alternates between its two moves."
+    },
+    "Deca": {
+        "name": "Deca",
+        "hp_range": [
+            250,
+            250
+        ],
+        "skills": [
+            {
+                "Square of Protection": {
+                    "description": "Team Block 16"
+                }
+            },
+            {
+                "Beam": {
+                    "description": "Damage 10x2, Daze 2*"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Artifact 2",
+            "*Dazes go into the Discard Pile"
+        ],
+        "enemy_strategy": "Always begins by using Beam, and then alternates between its two moves."
+    },
+    "The Guardian": {
+        "The Guardian - Offensive Mode": {
+            "name": "The Guardian - Offensive Mode",
+            "hp_range": [
+                240,
+                240
+            ],
+            "skills": [
+                {
+                    "Charge Up": {
+                        "description": "Block 9"
+                    }
+                },
+                {
+                    "Fierce Bash": {
+                        "description": "Damage 32"
+                    }
+                },
+                {
+                    "Vent Steam": {
+                        "description": "Weak + Vuln 2"
+                    }
+                },
+                {
+                    "Whirlwind": {
+                        "description": "Damage 5x4"
+                    }
+                }
+            ],
+            "notes": [
+                "After receiving 30 + 10*X  damage, gains 20 block and immediately enters Defensive Mode. X is the number of such transitions that have occured."
+            ],
+            "enemy_strategy": "Always cycles in the order of Charge Up -> Fierce Bash -> Vent Steam -> Whirlwind. The fight always begins with Charge Up. After using Twin Slam in defensive mode, Whirlwind is used next."
+        },
+        "The Guardian - Defensive Mode": {
+            "name": "The Guardian - Defensive Mode",
+            "hp_range": [
+                240,
+                240
+            ],
+            "skills": [
+                {
+                    "Close Up": {
+                        "description": "Sharp Hide 3"
+                    }
+                },
+                {
+                    "Roll Attack": {
+                        "description": "Damage 9"
+                    }
+                },
+                {
+                    "Twin Slam": {
+                        "description": "Enter Offensive Mode"
+                    }
+                }
+            ],
+            "notes": [
+                "Sharp Hide returns 3 damage after an Attack card is played. It is not the same effect as Thorns.",
+                "Damage 8x2",
+                "Remove Sharp Hide"
+            ],
+            "enemy_strategy": "Always uses Close Up, then Roll Attack, then Twin Slam (after which he returns to offensive mode with Whirlwind)."
+        }
+    },
+    "Hexaghost": {
+        "name": "Hexaghost",
+        "hp_range": [
+            250,
+            250
+        ],
+        "skills": [
+            {
+                "Divider": {
+                    "description": "Damage Hx6"
+                }
+            },
+            {
+                "Inferno": {
+                    "description": "Damage 2x6, Burn 3*"
+                }
+            },
+            {
+                "Inflame": {
+                    "description": "Strength 2, Block 12"
+                }
+            },
+            {
+                "Sear": {
+                    "description": "Damage 6, Burn 1"
+                }
+            },
+            {
+                "Tackle": {
+                    "description": "Damage 5x2"
+                }
+            },
+            {
+                "Activate": {
+                    "description": "(does nothing)"
+                }
+            }
+        ],
+        "notes": [
+            "H = (Player's Current HP / 12) + 1",
+            "*Burns go into the Discard Pile",
+            "(deactivates orbs)",
+            "Upgrade all Burns",
+            "(ignites orbs)",
+            "Sear gives Burn+",
+            "Deactivates Orbs"
+        ],
+        "enemy_strategy": "Always begins with Activate, then Divider. Afterwards, cycles in the order of Sear -> Tackle -> Sear -> Inflame -> Tackle -> Sear -> Inferno, with 0-6 orbs active, respectively."
+    },
+    "Slime Boss": {
+        "name": "Slime Boss",
+        "hp_range": [
+            140,
+            140
+        ],
+        "skills": [
+            {
+                "Goop Spray": {
+                    "description": "Slimed 3*"
+                }
+            },
+            {
+                "Preparing": {
+                    "description": "Skip Turn"
+                }
+            },
+            {
+                "Slam": {
+                    "description": "Damage 35"
+                }
+            },
+            {
+                "Split": {
+                    "description": ""
+                }
+            }
+        ],
+        "notes": [
+            "Splits into a Spike Slime (L) and an Acid Slime (L) if HP is 50% or below",
+            "*Slimed go into the Discard Pile"
+        ],
+        "enemy_strategy": "Always cycles in the order of Goop Spray -> Preparing -> Slam."
+    },
+    "Time Eater": {
+        "name": "Time Eater",
+        "hp_range": [
+            456,
+            456
+        ],
+        "skills": [
+            {
+                "Ripple": {
+                    "description": "Block 20, Vuln + Weak 1"
+                }
+            },
+            {
+                "Reverberate": {
+                    "description": "Damage 7x3"
+                }
+            },
+            {
+                "Head Slam": {
+                    "description": "Damage 26, Draw Reduction 1"
+                }
+            },
+            {
+                "Haste": {
+                    "description": "Cleanse Debuffs"
+                }
+            }
+        ],
+        "notes": [
+            "Innate Time Warp",
+            "Draw Reduction lasts for 2 turns",
+            "Heal to 50% HP",
+            "*Slimed go into the Draw Pile"
+        ],
+        "enemy_strategy": "Always uses Haste once, immediately after reaching below 50% HP. Otherwise, approximately a (20/45/35) probability split between Ripple, Reverberate, and Head Slam, except Ripple and Head Slam cannot be used twice in a row, and Reverberate cannot be used three times in a row."
+    }
+}
