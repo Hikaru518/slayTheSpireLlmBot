@@ -1,0 +1,36 @@
+{
+    "Acid Slime (L)": {
+        "name": "Acid Slime (L)",
+        "hp_range": [
+            10,
+            10
+        ],
+        "skills": [
+            {
+                "Corrosive Spit": {
+                    "description": "Damage 11, Slimed 2*"
+                }
+            },
+            {
+                "Split": {
+                    "description": ""
+                }
+            },
+            {
+                "Lick": {
+                    "description": "Weak 2"
+                }
+            },
+            {
+                "Tackle": {
+                    "description": "Damage 16"
+                }
+            }
+        ],
+        "notes": [
+            "Splits if HP is 50% or below",
+            "Slimed go into the Discard Pile"
+        ],
+        "enemy_strategy": "When not splitting, approximately a 30-40-30 probability split between Corrosive Spit, Tackle, and Lick. Tackle cannot be used twice in a row, and the other moves cannot be used three times in a row."
+    }
+}
