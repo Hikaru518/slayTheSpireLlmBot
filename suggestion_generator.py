@@ -1966,6 +1966,10 @@ class SuggestionGenerator:
                 if scene_type == "COMBAT":
                     self._combat_turn_history.reset_if_turn_changed(state)
                     runtime["history_commands"] = self._combat_turn_history.to_list()
+                    # v0.4 unified template: Turn Memory (latest first).
+                    runtime["turn_history"] = list(
+                        reversed(self._combat_turn_history.to_list())
+                    )
 
                 if scene_type in ("COMBAT_REWARD", "CARD_REWARD"):
                     runtime["reward_history"] = self._reward_flow_history.to_list()

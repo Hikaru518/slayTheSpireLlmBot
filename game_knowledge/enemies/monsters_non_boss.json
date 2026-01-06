@@ -606,51 +606,53 @@
         ],
         "enemy_strategy": "First, uses Mug twice. Then, has a 50% chance to use Lunge. Either after Lunge or in place of Lunge, uses Smoke Bomb, followed by Escape."
     },
-    "Louse (Red)": {
-        "name": "Louse (Red)",
-        "hp_range": [
-            10,
-            15
-        ],
-        "skills": [
-            {
-                "Grow": {
-                    "description": "Strength 3"
+    "Louse": {
+        "Louse (Red)": {
+            "name": "Louse (Red)",
+            "hp_range": [
+                10,
+                15
+            ],
+            "skills": [
+                {
+                    "Grow": {
+                        "description": "Strength 3"
+                    }
+                },
+                {
+                    "Bite": {
+                        "description": "Damage D"
+                    }
                 }
-            },
-            {
-                "Bite": {
-                    "description": "Damage D"
+            ],
+            "notes": [
+                "Innate Curl Up C, where C is random between 3 and 7. D is randomly chosen between 5 and 7 at the beginning of the fight."
+            ],
+            "enemy_strategy": "25% chance of Grow and 75% of Bite, but cannot use the same move 3 times in a row."
+        },
+        "Louse (Green)": {
+            "name": "Louse (Green)",
+            "hp_range": [
+                11,
+                17
+            ],
+            "skills": [
+                {
+                    "Spit Web": {
+                        "description": "Weak 2"
+                    }
+                },
+                {
+                    "Bite": {
+                        "description": "Damage D"
+                    }
                 }
-            }
-        ],
-        "notes": [
-            "Innate Curl Up C, where C is random between 3 and 7. D is randomly chosen between 5 and 7 at the beginning of the fight."
-        ],
-        "enemy_strategy": "25% chance of Grow and 75% of Bite, but cannot use the same move 3 times in a row."
-    },
-    "Louse (Green)": {
-        "name": "Louse (Green)",
-        "hp_range": [
-            11,
-            17
-        ],
-        "skills": [
-            {
-                "Spit Web": {
-                    "description": "Weak 2"
-                }
-            },
-            {
-                "Bite": {
-                    "description": "Damage D"
-                }
-            }
-        ],
-        "notes": [
-            "See above"
-        ],
-        "enemy_strategy": "25% chance of Spit Web and 75% of Bite, but cannot use the same move 3 times in a row."
+            ],
+            "notes": [
+                "Innate Thievery 15"
+            ],
+            "enemy_strategy": "25% chance of Spit Web and 75% of Bite, but cannot use the same move 3 times in a row."
+        }
     },
     "Mad Gremlin": {
         "name": "Mad Gremlin",
