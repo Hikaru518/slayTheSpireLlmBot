@@ -139,6 +139,59 @@ def _state_with_deck(
 
 
 class TestSuggestionGenerator:
+    def test_combat_prompt_includes_turn_history_runtime(self) -> None:
+        """Regression: COMBAT prompt rendering must inject v0.4 Turn Memory (`turn_history`).
+
+        The template (`prompts/template_v0.4.md`) renders `{{var:turn_history}}`. Historically the
+        LLM-generation path injected only `history_commands`, so Turn Memory appeared empty in
+        recorded `prompt_plan_*.md` traces.
+        """
+
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"p"}'
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["play", "end", "wait"],
+                "game_state": {
+                    # Exercise the same inference path as real COMBAT (screen_type NONE).
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "turn": 2,
+                        "hand": [],
+                        "monsters": [],
+                        "player": {"powers": []},
+                    },
+                },
+            }
+
+            # Seed per-turn history so it should appear in the rendered runtime.
+            gen._combat_turn_history._turn = 2  # type: ignore[attr-defined]
+            gen._combat_turn_history.append("PLAY 1 0", "seeded")  # type: ignore[attr-defined]
+
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            _ = fut.result(timeout=2.0)
+
+            assert pe.calls, "Expected prompt_engine.render to be called"
+            scene_type, _st, _knowledge, runtime = pe.calls[-1]
+            assert scene_type == "COMBAT"
+            assert "turn_history" in runtime
+            assert isinstance(runtime["turn_history"], list)
+            assert runtime[
+                "turn_history"
+            ], "turn_history should be non-empty when seeded"
+        finally:
+            gen.shutdown()
+
     def test_trigger_conditions_skip(self) -> None:
         """Test 1: Trigger conditions prevent task submission when not eligible."""
         pe = FakePromptEngine()

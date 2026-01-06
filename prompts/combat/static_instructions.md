@@ -15,5 +15,11 @@ Combat notes:
 - Dead monsters (HP <= 0) can remain in the monster list. This is not an error.
 - Monster indices do not shift after actions or deaths.
 - Monster intent is authoritative for predicting the next enemy move.
-- **Important**: If none of the enemies' intents involve "damage", you will not lose HP next turn. Carefully consider whether to use block most cases, you do not need to block, as block only lasts for one turn.
-
+- **Important**: If none of the enemies' intents will do "damage" on the player, you will not lose HP next turn. Carefully consider whether to use block. In most cases, you do not need to block, as block will disappear at the beginning of your last turn.
+- During combat, the monster's next move is shown in their state. Check the monster's `intent` field in the state JSON: if it includes "ATTACK", the monster will attack. Use `monster.move_adjusted_damage` for the damage per hit and `monster.move_hits` for the number of hits.
+  - For example: 
+    ```
+    "monsters":[{"block":0,"current_hp":163,"half_dead":false,"id":"Hexaghost","intent":"ATTACK","is_gone":false,"last_move_id":4,"max_hp":250,"move_adjusted_damage":3,"move_base_damage":5,"move_hits":2,"move_id":2,"name":"Hexaghost","powers":[{"amount":3,"id":"Vulnerable","just_applied":false,"name":"Vulnerable"},{"amount":2,"id":"Weakened","just_applied":false,"name":"Weakened"}],"second_last_move_id":1}],
+    ```
+    In this case, the monster will hit 2 times, each dealing 3 adjuested damage. (Its base damage is 5, but since it is weakened, so the damaged is adjuested to 3.) If the player has debuffs, this value may need further adjustment.
+  - If there is any conflict between your knowledge and this state, always treat the state information as authoritative. Knowledge outside the state is just supplementary and for reference.
