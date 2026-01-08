@@ -38,7 +38,7 @@ class SuggestionResultV04:
     """v0.4 parsed suggestion result (strict JSON).
 
     Schema (strict):
-      {"action": <ACTION_OBJECT>, "reason": "<string>", "plan": "<string>"}
+      {"action": <ACTION_OBJECT>, "action_summary": "<string>", "reason": "<string>", "plan": "<string>"}
 
     Notes:
     - `errors` is internal but used for UI gating and traceability.
@@ -46,6 +46,7 @@ class SuggestionResultV04:
     """
 
     action: dict[str, Any]
+    action_summary: str
     reason: str
     plan: str
     errors: list[str]
@@ -53,7 +54,7 @@ class SuggestionResultV04:
     memory: dict[str, Any] | None = None
     # Trace plan_id for this generation (best-effort; used by UI/autorun diagnostics).
     plan_id: str | None = None
-    format: str = "action_plan_v0_4_obj"
+    format: str = "action_plan_v0_5_obj"
 
 
 @dataclass
@@ -155,7 +156,7 @@ def _parse_action_reason_plan_strict_json(raw_text: str) -> SuggestionResultV04:
     """Strict JSON parser for v0.4 single-action output.
 
     Expected shape (strict):
-      {"action": <action_object>, "reason": "<string>", "plan": "<string>"}
+      {"action": <action_object>, "action_summary": "<string>", "reason": "<string>", "plan": "<string>"}
     """
     errors: list[str] = []
     cleaned = strip_code_fences(raw_text or "")
@@ -164,19 +165,21 @@ def _parse_action_reason_plan_strict_json(raw_text: str) -> SuggestionResultV04:
     if obj is None:
         return SuggestionResultV04(
             action={},
+            action_summary="",
             reason="",
             plan="",
             errors=["LLM output is not a JSON object (strict mode)."],
         )
 
     # Strict top-level keys.
-    if set(obj.keys()) != {"action", "reason", "plan"}:
+    if set(obj.keys()) != {"action", "action_summary", "reason", "plan"}:
         errors.append(
-            "Top-level keys must be exactly ['action','reason','plan'], "
+            "Top-level keys must be exactly ['action','action_summary','reason','plan'], "
             f"got: {sorted(obj.keys())}"
         )
 
     action_raw = obj.get("action")
+    action_summary_raw = obj.get("action_summary")
     reason_raw = obj.get("reason")
     plan_raw = obj.get("plan")
 
@@ -185,6 +188,14 @@ def _parse_action_reason_plan_strict_json(raw_text: str) -> SuggestionResultV04:
         action = dict(action_raw)
     else:
         errors.append("action must be an object")
+
+    action_summary = ""
+    if isinstance(action_summary_raw, str) and action_summary_raw.strip():
+        action_summary = action_summary_raw.strip()
+        if "\n" in action_summary or "\r" in action_summary:
+            errors.append("action_summary must be a single line (no newlines)")
+    else:
+        errors.append("action_summary must be a non-empty string")
 
     reason = ""
     if isinstance(reason_raw, str):
@@ -203,6 +214,7 @@ def _parse_action_reason_plan_strict_json(raw_text: str) -> SuggestionResultV04:
 
     return SuggestionResultV04(
         action=action,
+        action_summary=action_summary,
         reason=reason,
         plan=plan,
         errors=errors,
@@ -1851,6 +1863,7 @@ class SuggestionGenerator:
             if gen_id != self._generation_id:
                 return SuggestionResultV04(
                     action={},
+                    action_summary="",
                     reason="Cancelled due to newer state.",
                     plan="",
                     errors=["cancelled"],
@@ -1885,8 +1898,9 @@ class SuggestionGenerator:
                         + ", ".join(missing)
                     ).strip()
                     payload = {
-                        "format": "action_plan_v0_4_obj",
+                        "format": "action_plan_v0_5_obj",
                         "action": {},
+                        "action_summary": "",
                         "reason": reason,
                         "plan": "",
                         "errors": list(errors),
@@ -1898,6 +1912,7 @@ class SuggestionGenerator:
                         )
                     return SuggestionResultV04(
                         action={},
+                        action_summary="",
                         reason=reason,
                         plan="",
                         errors=errors,
@@ -2058,8 +2073,9 @@ class SuggestionGenerator:
                     scene=scene_type,
                     plan_id=plan_id,
                     payload={
-                        "format": "action_plan_v0_4_obj",
+                        "format": "action_plan_v0_5_obj",
                         "action": {},
+                        "action_summary": "",
                         "reason": f"Suggestion generation failed: {e}",
                         "plan": "",
                         "errors": [str(e)],
@@ -2068,6 +2084,7 @@ class SuggestionGenerator:
                 )
             return SuggestionResultV04(
                 action={},
+                action_summary="",
                 reason=f"Suggestion generation failed: {e}",
                 plan="",
                 errors=[str(e)],
@@ -2079,6 +2096,7 @@ class SuggestionGenerator:
             if gen_id != self._generation_id:
                 return SuggestionResultV04(
                     action={},
+                    action_summary="",
                     reason="Cancelled due to newer state.",
                     plan="",
                     errors=["cancelled"],
@@ -2104,6 +2122,7 @@ class SuggestionGenerator:
             if fallback_reason and not parsed.reason:
                 parsed = SuggestionResultV04(
                     action=parsed.action,
+                    action_summary=parsed.action_summary,
                     reason=fallback_reason,
                     plan=parsed.plan,
                     errors=parsed.errors,
@@ -2161,7 +2180,7 @@ class SuggestionGenerator:
                 f"{err_json}\n\n"
                 "Correction requirements (MANDATORY):\n"
                 "1) Your next reply must be a single JSON object—do NOT output any explanations, text, or markdown/code blocks.\n"
-                '2) The top-level keys must be exactly: "action", "reason", "plan" (no more, no less).\n'
+                '2) The top-level keys must be exactly: "action", "action_summary", "reason", "plan" (no more, no less).\n'
                 "3) Only fix the validity of the action; keep the reason/plan the same unless necessary.\n"
                 "4) For type=PLAY: target_index must be omitted if the card's has_target=false in state.\n"
                 "   For type=POTION: target_index must be omitted if the potion's requires_target=false; must be included if requires_target=true.\n"
@@ -2187,6 +2206,7 @@ class SuggestionGenerator:
                             "action": (
                                 dict(action_obj) if isinstance(action_obj, dict) else {}
                             ),
+                            "action_summary": parsed.action_summary,
                             "reason": parsed.reason,
                             "plan": parsed.plan,
                             "errors": list(combined_errors),
@@ -2201,7 +2221,7 @@ class SuggestionGenerator:
 
                 t = _action_obj_type(action_obj)
                 fix_instructions: list[str] = [
-                    "The output must be strict JSON with exactly these top-level keys: action, reason, plan.",
+                    "The output must be strict JSON with exactly these top-level keys: action, action_summary, reason, plan.",
                     "Please only modify the action field to fix the error; the reason/plan can remain unchanged.",
                 ]
                 if t == "POTION":
@@ -2289,6 +2309,7 @@ class SuggestionGenerator:
                     if fr2 and not parsed2.reason:
                         parsed2 = SuggestionResultV04(
                             action=parsed2.action,
+                            action_summary=parsed2.action_summary,
                             reason=fr2,
                             plan=parsed2.plan,
                             errors=parsed2.errors,
@@ -2315,6 +2336,7 @@ class SuggestionGenerator:
                 if v2:
                     parsed = SuggestionResultV04(
                         action={},
+                        action_summary=parsed2.action_summary,
                         reason=parsed2.reason,
                         plan=parsed2.plan,
                         errors=(list(parsed2.errors) + v2),
@@ -2326,6 +2348,7 @@ class SuggestionGenerator:
                     out2["type"] = _action_obj_type(out2)
                     parsed = SuggestionResultV04(
                         action=out2,
+                        action_summary=parsed2.action_summary,
                         reason=parsed2.reason,
                         plan=parsed2.plan,
                         errors=list(parsed2.errors),
@@ -2341,6 +2364,7 @@ class SuggestionGenerator:
             if combined_errors:
                 parsed = SuggestionResultV04(
                     action={},
+                    action_summary=parsed.action_summary,
                     reason=parsed.reason,
                     plan=parsed.plan,
                     errors=combined_errors,
@@ -2352,6 +2376,7 @@ class SuggestionGenerator:
                 out["type"] = _action_obj_type(out)
                 parsed = SuggestionResultV04(
                     action=out,
+                    action_summary=parsed.action_summary,
                     reason=parsed.reason,
                     plan=parsed.plan,
                     errors=list(parsed.errors),
@@ -2368,6 +2393,7 @@ class SuggestionGenerator:
                     "action": (
                         dict(parsed.action) if isinstance(parsed.action, dict) else {}
                     ),
+                    "action_summary": parsed.action_summary,
                     "reason": parsed.reason,
                     "plan": parsed.plan,
                     "errors": list(parsed.errors),
@@ -2427,7 +2453,10 @@ class SuggestionGenerator:
                 if gen_id == self._generation_id:
                     self._combat_turn_history.reset_if_turn_changed(state)
                     self._combat_turn_history.append_suggestion(
-                        _action_obj_to_display(parsed.action), parsed.reason, state
+                        _action_obj_to_display(parsed.action),
+                        parsed.reason,
+                        parsed.action_summary,
+                        state,
                     )
 
         # Record reward-flow rolling history (across COMBAT_REWARD <-> CARD_REWARD).
@@ -2503,6 +2532,7 @@ class SuggestionGenerator:
                     entry = {
                         "scene": scene_type,
                         "action": dict(parsed.action),
+                        "action_summary": parsed.action_summary,
                         "reason": parsed.reason,
                         "plan": parsed.plan,
                     }

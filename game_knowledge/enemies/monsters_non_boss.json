@@ -108,26 +108,54 @@
         "notes": [],
         "enemy_strategy": "Starts with Bear Hug, then alternates between Lunge and Maul."
     },
-    "Blue Slaver": {
-        "name": "Blue Slaver",
-        "hp_range": [
-            46,
-            50
-        ],
-        "skills": [
-            {
-                "Rake": {
-                    "description": "Damage 7, Weak 1"
+    "Slaver": {
+        "Blue Slaver": {
+            "name": "Blue Slaver",
+            "hp_range": [
+                46,
+                50
+            ],
+            "skills": [
+                {
+                    "Rake": {
+                        "description": "Damage 7, Weak 1"
+                    }
+                },
+                {
+                    "Stab": {
+                        "description": "Damage 12"
+                    }
                 }
-            },
-            {
-                "Stab": {
-                    "description": "Damage 12"
+            ],
+            "notes": [],
+            "enemy_strategy": "40% chance to use Rake, but cannot use the same move three times in a row."
+        },
+        "Red Slaver": {
+            "name": "Red Slaver",
+            "hp_range": [
+                46,
+                50
+            ],
+            "skills": [
+                {
+                    "Stab": {
+                        "description": "Damage 13"
+                    }
+                },
+                {
+                    "Scrape": {
+                        "description": "Damage 8, Vuln 1"
+                    }
+                },
+                {
+                    "Entangle": {
+                        "description": "Entangle 1"
+                    }
                 }
-            }
-        ],
-        "notes": [],
-        "enemy_strategy": "40% chance to use Rake, but cannot use the same move three times in a row."
+            ],
+            "notes": [],
+            "enemy_strategy": "Always starts with Stab. Then, has a 25% chance of using Entangle until it is used. If Entangle has not been used yet, cycles in the order of Scrape -> Scrape -> Stab. Otherwise, 45% chance of Stab and 55% chance of Scrape, except Stab and Scrape cannot be used 3 times in a row."
+        }
     },
     "Book of Stabbing": {
         "name": "Book of Stabbing",
@@ -832,32 +860,6 @@
         ],
         "notes": [],
         "enemy_strategy": ""
-    },
-    "Red Slaver": {
-        "name": "Red Slaver",
-        "hp_range": [
-            46,
-            50
-        ],
-        "skills": [
-            {
-                "Stab": {
-                    "description": "Damage 13"
-                }
-            },
-            {
-                "Scrape": {
-                    "description": "Damage 8, Vuln 1"
-                }
-            },
-            {
-                "Entangle": {
-                    "description": "Entangle 1"
-                }
-            }
-        ],
-        "notes": [],
-        "enemy_strategy": "Always starts with Stab. Then, has a 25% chance of using Entangle until it is used. If Entangle has not been used yet, cycles in the order of Scrape -> Scrape -> Stab. Otherwise, 45% chance of Stab and 55% chance of Scrape, except Stab and Scrape cannot be used 3 times in a row."
     },
     "Reptomancer": {
         "name": "Reptomancer",

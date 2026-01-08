@@ -105,7 +105,7 @@ def _parse_play_card_meta(action: Any, state: dict[str, Any]) -> dict[str, Any] 
 
 @dataclass
 class TurnHistoryBuffer:
-    """A per-turn rolling buffer of {action, reason} entries."""
+    """A per-turn rolling buffer of {action, action_summary, reason, card?} entries."""
 
     max_entries: int = 5
     _turn: int | None = None
@@ -124,18 +124,22 @@ class TurnHistoryBuffer:
             self._turn = new_turn
             self._entries.clear()
 
-    def append(self, action: Any, reason: Any) -> None:
+    def append(self, action: Any, reason: Any, action_summary: Any = "") -> None:
         a = str(action).strip() if action is not None else ""
+        s = str(action_summary).strip() if action_summary is not None else ""
         r = str(reason).strip() if reason is not None else ""
-        self._entries.append({"action": a, "reason": r})
+        self._entries.append({"action": a, "action_summary": s, "reason": r})
         while len(self._entries) > int(self.max_entries):
             self._entries.popleft()
 
-    def append_suggestion(self, action: Any, reason: Any, state: dict[str, Any]) -> None:
+    def append_suggestion(
+        self, action: Any, reason: Any, action_summary: Any, state: dict[str, Any]
+    ) -> None:
         """Append an LLM suggestion entry, enriching PLAY with card name+uuid."""
         a = str(action).strip() if action is not None else ""
+        s = str(action_summary).strip() if action_summary is not None else ""
         r = str(reason).strip() if reason is not None else ""
-        entry: dict[str, Any] = {"action": a, "reason": r}
+        entry: dict[str, Any] = {"action": a, "action_summary": s, "reason": r}
         meta = _parse_play_card_meta(a, state)
         if meta is not None:
             entry["card"] = meta
