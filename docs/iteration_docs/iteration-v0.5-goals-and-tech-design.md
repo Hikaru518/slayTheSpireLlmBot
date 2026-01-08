@@ -33,7 +33,7 @@ uuid = 1fe3040a-ac96-4a37-9b23-b77cca3a798a 的卡 "has_target": false
 
 ### task
 
-1. 我希望如果出现了这种错误，不再停止 llm auto run. 我们给它一次重试的机会。具体来说，我们把 prompt 重新发送 llm，但是在最后加上我们的错误信息，并要求它修复错误。我们就用多轮对话的方式进行告诉 llm 历史信息，并加上我们新的请求。
+1. 我希望如果出现了这种 parse 错误，不再停止 llm auto run. 我们给它一次重试的机会。具体来说，我们把 prompt 重新发送 llm，但是在最后加上我们的错误信息，并要求它修复错误。我们就用多轮对话的方式进行告诉 llm 历史信息，并加上我们新的请求。
 2. 我们会告诉 llm，在上一轮对话中，你的指令语法有错误，请你 fix 这个错误。此时会附上程序给出的 error message.
 3. 如果 llm 给出的新的指令还是 parse 错误，那么我们停止 llm-auto-run，并报错。
 
@@ -227,3 +227,237 @@ v0.4 当前有两层失败来源（都以 `errors: list[str]` 表达）：
   - 系统触发一次 retry，并在 attempt2 prompt 末尾追加纠错块（包含 errors + previous_action_object）
   - attempt2 输出改为合法的 PLAY（省略 target_index）或选择另一张确实需要 target 的牌
   - 若 attempt2 仍失败：auto-run 停止，并在 UI/trace 可见明确错误原因
+
+
+## Goal 2: 给当前的 Memory 加入 Summary
+
+### background
+
+在当前的 memory 中，llm 会无法理解自己曾经做过的事情。下面是一个例子。
+
+引用开始
+
+```
+### Room Memory
+
+**Room Action History** (unified v0.4 schema):
+
+Your action history in this room. (Starting from the most recent one, listed in reverse chronological order)
+
+[{"action":{"choice_index":0,"type":"CHOOSE"},"plan":"After gold, take relic (Ancient Tea Set), then emerald key, then Power Potion, then evaluate card reward; skip if cards are not synergistic with our strength scaling deck.","reason":"Take gold first as per general advice; gold is useful for shops and removals.","scene":"COMBAT_REWARD"}]
+
+**Our Plan from last move:**
+
+After gold, take relic (Ancient Tea Set), then emerald key, then Power Potion, then evaluate card reward; skip if cards are not synergistic with our strength scaling deck.
+
+### Turn Memory (combat only)
+```
+引用结束。
+
+在这里我们只能看到 action 是 choice_index: "0"，但大模型看到这样的内容，实际上并不知道之前自己做了什么。
+
+因此我希望能够在 prompt 里说明大模型到底做了什么。
+
+### task
+
+1. 在 llm 常规的 output 中加入 summary. 要求这个 summary 用一句话来总结当前做了什么。
+2. 在 memory 中的 Room Memory 加入这个 summary.
+3. 在 Turn Memory 中也加入这个 summary.
+
+### 设计细节
+
+#### llm output 的具体格式
+
+原来的 output 格式
+
+```
+{
+  "action": <ACTION_OBJECT>,
+  "reason": "<SHORT_REASON>",
+  "plan": "<SHORT_PLAN>"
+}
+```
+本次的改动：
+
+v0.5 在顶层新增 `action_summary`，用于**一句话说明本次 action 实际做了什么**，避免 memory 里只剩下 `choice_index=0` 这类不可读信息。
+
+要求（STRICT）：
+
+- **严格 JSON**：只输出一个 JSON object；不要输出 markdown/code fence；不要在 JSON 前后输出任何文字。
+- **严格 top-level keys**：必须且只能有 4 个 key：`action` / `action_summary` / `reason` / `plan`（顺序不限；不允许额外 key）。
+- **`action_summary` 的定义**：
+  - 类型：`string`
+  - 形式：**单句**（不包含换行；不要用列表/多句）
+  - 内容：描述 action 的“可读语义”，尽量包含**可辨识实体**（卡牌名/药水名/选项文本/目标等），避免只写索引。
+  - 约束：只能基于当前 `STATE` 中可见信息；不要捏造不存在的目标/奖励；不要写“我选择了最好的选项”这类空话。
+  - 示例：
+    - `CHOOSE`：`"Chose {Choice Name}: Take 125 gold."`
+    - `PLAY`：`"Played Bash+ on target 0 to apply Vulnerable."`
+    - `POTION`：`"Used Power Potion (slot 1)."` / `"Used Fire Potion (slot 0) on target 2."`
+    - `PROCEED`：`"Proceeded to the next room."`
+
+兼容性/回退（实现侧约束）：不兼容旧版本。
+
+新的 output 格式和 spec
+```
+{
+  "action": <ACTION_OBJECT>,
+  "action_summary": <ONE_SENTENCE_SUMMARY>,
+  "reason": "<SHORT_REASON>",
+  "plan": "<SHORT_PLAN>",
+}
+```
+
+#### Room Memory 的改动
+
+把 `action_summary` 写入 room 级 action history，使得模型在同一 room 内能快速回忆“刚才做了什么”。
+
+- **存储位置**：`room_history`（原 v0.4 已存在）
+- **顺序与长度**：保持 v0.4 行为（最新在最前；最多 N 条，当前实现是 10 条）
+- **条目 schema（v0.5）**：在 v0.4 `{scene, action, reason, plan}` 基础上新增 `action_summary`
+
+示例：
+
+```json
+{
+  "scene": "COMBAT_REWARD",
+  "action": { "type": "CHOOSE", "choice_index": 0 },
+  "action_summary": "Chose option 0: Take 125 gold.",
+  "reason": "Take gold first as per general advice; gold is useful for shops and removals.",
+  "plan": "After gold, take relic..., then proceed."
+}
+```
+
+prompt 展示侧：`Room Action History` 仍以 JSON list 形式注入；`last_plan` 继续展示上一轮计划（沿用当前 `**Our Plan from last move:**` 段落即可）。
+
+#### Turn Memory 的改动
+
+把 `action_summary` 写入 COMBAT 场景的 per-turn history，解决“turn 内连续动作”时只看到 `PLAY 1 0` / `END` 但不知道上下文的问题。
+
+- **存储位置**：`turn_history`（原 v0.4 已存在；仅 COMBAT 注入）
+- **顺序与长度**：保持 v0.4 行为（最新在最前；最多 15 条）
+- **条目 schema（v0.5）**：在现有 `{action, reason, card?}` 基础上新增 `action_summary`
+  - `action`：保留程序侧的 display action（例如 `PLAY 1 0` / `END`），便于对照执行命令
+  - `action_summary`：同上定义，用一句话解释“这条 action 做了什么”
+  - `reason`：保留，便于模型对齐“为何这么做”
+  - `card`：若可解析 PLAY 的牌，则保留现有 enrichment（如 `{index,name,uuid}`），帮助模型关联到牌面实体
+
+示例：
+
+```json
+{
+  "action": "PLAY 1 0",
+  "action_summary": "Played Bash+ on target 0 to apply Vulnerable.",
+  "reason": "Apply Vulnerable early to amplify damage next turn.",
+  "card": { "index": 1, "name": "Bash+", "uuid": "..." }
+}
+```
+
+
+### Tech Design
+
+#### Scope / Non-goals
+
+- **Scope（本迭代必须做）**
+  - **输出协议升级到 v0.5**：LLM 顶层输出必须为严格 JSON，且 top-level keys **必须且只能**为 `{"action","action_summary","reason","plan"}`。
+  - **严格解析与校验**：解析器将 `action_summary` 视为**必需字段**；缺失或类型不符视为 parse/validation error（与上文“不兼容旧版本”一致）。
+  - **Memory 写入**
+    - `room_history`（跨 scene、同一 room 内）：每条 entry 写入 `action_summary`，用于回忆“上一轮到底做了什么”。
+    - `turn_history`（COMBAT only、同一 turn 内）：每条 entry 写入 `action_summary`，用于回忆本 turn 内已执行/建议过的动作语义。
+  - **Prompt 注入**：继续通过 `{{var:room_history}}` / `{{var:turn_history}}` 注入（模板结构不变，仅内容 schema 更新）。
+  - **可观测性**：trace 的 `instructions_parsed` payload 增加 `action_summary`；GUI history 列表项展示 summary，便于 debug/replay。
+
+- **Non-goals（明确不做）**
+  - 不做 v0.4 → v0.5 的兼容解析（缺少 `action_summary` 直接报错；是否重试由 Goal 1 retry 机制决定）。
+  - 不保证 `action_summary` 的语义 100% 完美（例如卡牌名/奖励名完全精确）；本迭代只要求结构化存在并显著提升可读性。
+  - 不对历史 trace/logs 做迁移回填（只影响新生成记录）。
+
+#### Data Flow（高层数据流）
+
+```mermaid
+flowchart TD
+  StateReceived[State_Received] --> RenderPrompt[Render_Prompt_v0_5]
+  RenderPrompt --> LLM1[LLM_Call]
+  LLM1 --> Parse1[Parse_Strict_JSON_v0_5]
+  Parse1 --> Validate1[Validate_TopLevel_Keys_And_Types]
+  Validate1 --> ValidateAction[Validate_Action_Object]
+  ValidateAction -->|OK| Persist[Persist_Memory_And_Trace]
+  Persist --> RoomHistory[Update_room_history_action_summary]
+  Persist --> TurnHistory[Update_turn_history_action_summary]
+  Persist --> Trace[Record_instructions_parsed_action_summary]
+  Validate1 -->|FAIL| RetryOrStop[Goal1_Retry_Or_Stop]
+  ValidateAction -->|FAIL| RetryOrStop
+```
+
+说明：
+- 本需求只新增 `action_summary` 的 parse/validation 与持久化；action 的合法性校验仍沿用 v0.4 逻辑（available_commands + action schema + scene-aware 校验）。
+- “RetryOrStop” 的策略由 Goal 1 负责（一次性 retry，失败则停止 auto-run 并报错）。
+
+#### Schema（严格约束）
+
+LLM 输出（v0.5）：
+- top-level keys：必须且只能为 `action` / `action_summary` / `reason` / `plan`
+- `action_summary`：
+  - 类型：string
+  - 必须非空（`strip()` 后仍非空）
+  - 建议约束：不包含换行（若包含换行可直接视为 validation error，避免污染 memory/prompt）
+
+Room Memory（v0.5）：
+- entry shape：`{scene, action, action_summary, reason, plan}`
+- 顺序：最新在最前
+- 截断：最多 10 条（对齐现有实现）
+
+Turn Memory（v0.5，COMBAT only）：
+- entry shape：`{action, action_summary, reason, card?}`
+  - `action` 为程序侧 display action（例如 `PLAY 1 0` / `END`），用于对照真实执行命令
+  - `card?` 保留现有 enrichment（如 `{index,name,uuid}`），帮助模型绑定到牌面实体
+- 顺序：最新在最前
+- 截断：最多 15 条（对齐现有实现）
+
+#### Error 分类与触发条件（与现有实现对齐）
+
+新增 `action_summary` 后，v0.5 的失败来源包含：
+
+1) **Parse error（结构不合法）**
+   - 非 JSON / 夹杂文本 / top-level keys 不等于 `{"action","action_summary","reason","plan"}` 等。
+
+2) **Validation error（语义/协议不合法）**
+   - `action_summary` 缺失、不是 string、或为空。
+   - 原有 action schema/available_commands 校验失败（沿用 v0.4）。
+
+#### Trace / Logging（可观测性要求）
+
+为了可复盘与定位：
+- `instructions_parsed` 的 payload 增加字段 `action_summary`
+- 在 GUI 中展示时优先展示 `action_summary`，reason/plan 可折叠展示
+
+#### Implementation touch points（影响文件/落点）
+
+- `prompts/template_v0.4.md`
+  - 更新 Output Format（STRICT）章节：top-level keys 改为包含 `action_summary`
+  - 补充 `action_summary` 的强约束（必须、单句、非空）
+
+- `suggestion_generator.py`
+  - strict JSON 解析：从 v0.4 `{"action","reason","plan"}` 升级为 v0.5 `{"action","action_summary","reason","plan"}`
+  - parse 结果对象增加 `action_summary` 字段，并在成功后写入：
+    - room_history entry 增加 `action_summary`
+    - COMBAT turn_history append 时增加 `action_summary`
+  - `TraceRecorder.record_parsed_result(...)` payload 增加 `action_summary`
+
+- `turn_history.py`
+  - `TurnHistoryBuffer.append_suggestion(...)` 支持写入 `action_summary`
+
+- tests（最小新增/更新）
+  - `tests/test_suggestion_generator.py`：新增用例覆盖 “缺 action_summary → errors 非空”；以及成功解析后 room_history/turn_history entry 包含 `action_summary`
+
+#### Acceptance / Tests（最小验收）
+
+- **协议严格性**
+  - 输入：LLM 输出缺少 `action_summary`（旧 v0.4 格式）
+  - 期望：parse/validation errors 非空；不会写入 room_history/turn_history；根据 Goal 1 策略触发 retry 或停止。
+
+- **Room Memory 可读性**
+  - 连续两轮同一 room 的建议：第二轮 prompt 的 `room_history` 中，第一条 entry 能看到 `action_summary`（不再只看到 `choice_index`）。
+
+- **Turn Memory 可读性（COMBAT）**
+  - 同一 turn 内生成多次建议：`turn_history` 最新在最前，且每条包含 `action_summary`；PLAY 情况下仍保留 `card` enrichment。

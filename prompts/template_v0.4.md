@@ -97,8 +97,8 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 - When you want to skip the current phase (e.g., skip adding a card reward), you should execute **PROCEED**.
 
 ### Draw Cards Rules
-- At the start of each turn, you will typically draw 5 cards. You cannot know in advance which specific cards you will draw, even though the full card list is visible.
-- If you have fewer than 5 cards remaining in your draw pile, you will draw all remaining cards, then shuffle your discard pile to form a new draw pile and continue drawing until you have drawn 5 cards. In this case you can know exact card you will get next turn.
+- At the start of each turn, you will typically draw 5 cards. You cannot know in advance which specific cards you will draw, even though the full card list is visible. The first 5 cards in the list is not the cards you are going to draw next turn!
+- However, If you have fewer than 5 cards remaining in your draw pile, you will draw all remaining cards, then shuffle your discard pile to form a new draw pile and continue drawing until you have drawn 5 cards. In this case you can know exact card you will get next turn.
 
 ### HP will become full at begging of new act.
 - Do not worry about health after a boss fight. Your health will be fully restored at the beginning of the next act.
@@ -114,6 +114,19 @@ This section lists common mistakes that LLMs tend to make. Learn from these to a
 
 ### About WAIT COMMAND
 - Do not output the WAIT command when there are no available actions. In most cases, this means you need to end your turn or proceed. Look for an END, PROCEED, or SKIP command, and use the appropriate one to advance the game.
+
+### About Relic with Counter = -2
+If a relic's counter in the state JSON is "-2", this usually means the relic has been used up and cannot be triggered again. For example: 
+
+```
+      {
+        "counter": -2,
+        "id": "Lizard Tail",
+        "name": "Lizard Tail"
+      }
+```
+
+It means Lizard Tail is already used and cannot be triggered.
 
 ---
 
@@ -167,7 +180,11 @@ Here is the current game state in JSON format:
 
 ## === STATE SPEC ===
 
+Here is the current game state in JSON format:
+
+```
 {{var:state_spec}}
+```
 
 ---
 
@@ -190,6 +207,7 @@ Return ONLY a JSON object with exactly these keys:
 
 {
   "action": <ACTION_OBJECT>,
+  "action_summary": "<ONE_SENTENCE_SUMMARY>",
   "reason": "<SHORT_REASON>",
   "plan": "<SHORT_PLAN>"
 }
@@ -199,6 +217,7 @@ Rules:
 - Do NOT output any other text before/after the JSON
 - Do NOT include extra keys
 - `action` must be a single ACTION_OBJECT (not a list)
+- `action_summary` must be a non-empty single-sentence string describing what the action does (no newlines)
 - `reason` must be a string explaining this specific action
 - `plan` must be a string that describes your strategy for the next turns or steps. If possible, suggest a command to use on the following turn.
 

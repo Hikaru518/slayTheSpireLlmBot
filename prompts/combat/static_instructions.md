@@ -23,3 +23,18 @@ Combat notes:
     ```
     In this case, the monster will hit 2 times, each dealing 3 adjuested damage. (Its base damage is 5, but since it is weakened, so the damaged is adjuested to 3.) If the player has debuffs, this value may need further adjustment.
   - If there is any conflict between your knowledge and this state, always treat the state information as authoritative. Knowledge outside the state is just supplementary and for reference.
+- **Important**: Check the `is_gone` property in the state to determine if a monster is dead or has left. If `is_gone` is true, that enemy is no longer present. Never target any enemy with `is_gone: true`!
+
+Preserving your HP is extremely important! You will often need to spend a lot of HP during each act's final boss fight, so you should always consider how to save as much HP as possible throughout combat. Remember, you can only recover HP at rest sites, and healing opportunities are very limited.
+
+If a relic's counter in the state JSON is "-2", this usually means the relic has been used up and cannot be triggered again. For example: 
+
+```
+      {
+        "counter": -2,
+        "id": "Lizard Tail",
+        "name": "Lizard Tail"
+      }
+```
+
+It means Lizard Tail is already used and cannot be triggered.

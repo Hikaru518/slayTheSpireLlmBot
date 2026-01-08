@@ -100,8 +100,8 @@
         ],
         "enemy_strategy": "Deterministic order. First, uses Spawn Orbs. Afterwards, cycles in the order of Flail -> Boost -> Flail -> Boost -> HYPER BEAM -> Stunned."
     },
-    "Bronze Orb": {
-        "name": "Bronze Orb",
+    "Orb": {
+        "name": "Orb",
         "hp_range": [
             52,
             58

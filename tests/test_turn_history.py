@@ -59,7 +59,7 @@ class TestTurnHistoryBuffer:
             }
         }
         buf.reset_if_turn_changed(state)
-        buf.append_suggestion("PLAY 2", "do bash", state)
+        buf.append_suggestion("PLAY 2", "do bash", "Played Bash.", state)
         out = buf.to_list()
         assert len(out) == 1
         assert out[0]["action"] == "PLAY 2"
@@ -70,7 +70,7 @@ class TestTurnHistoryBuffer:
         buf = TurnHistoryBuffer(max_entries=5)
         state = {"game_state": {"combat_state": {"turn": 1, "hand": []}}}
         buf.reset_if_turn_changed(state)
-        buf.append_suggestion("END", "end turn", state)
+        buf.append_suggestion("END", "end turn", "Ended turn.", state)
         out = buf.to_list()
         assert len(out) == 1
         assert out[0]["action"] == "END"

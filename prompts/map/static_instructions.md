@@ -33,3 +33,14 @@ using the raw map nodes.
 nearest REST node.
 - Avoid battles and enemies as best as possible during Act 3.
 
+If a relic's counter in the state JSON is "-2", this usually means the relic has been used up and cannot be triggered again. For example: 
+
+```
+      {
+        "counter": -2,
+        "id": "Lizard Tail",
+        "name": "Lizard Tail"
+      }
+```
+
+It means Lizard Tail is already used and cannot be triggered.

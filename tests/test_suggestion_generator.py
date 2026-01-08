@@ -68,6 +68,10 @@ class FakeLLMClient:
         roh = _kwargs.get("raw_output_handler")
         if callable(roh):
             roh(self.raw_text)
+        coh = _kwargs.get("content_output_handler")
+        if callable(coh):
+            # In tests we treat content as identical to raw for parsing.
+            coh(self.raw_text)
         return self.action, self.reason
 
 
@@ -149,7 +153,7 @@ class TestSuggestionGenerator:
 
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"p"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"p"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -196,7 +200,7 @@ class TestSuggestionGenerator:
         """Test 1: Trigger conditions prevent task submission when not eligible."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"wait for more info"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"wait for more info"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -218,7 +222,7 @@ class TestSuggestionGenerator:
         """Test 2: request_suggestion returns a Future (async)."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick first","plan":"then proceed"}'
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"pick first","plan":"then proceed"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -235,6 +239,88 @@ class TestSuggestionGenerator:
         finally:
             gen.shutdown()
 
+    def test_missing_action_summary_is_parse_error(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            # v0.4 shape (missing action_summary) must be rejected in v0.5 strict mode
+            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"p"}'
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+        try:
+            fut = gen.request_suggestion(_base_state())
+            assert fut is not None
+            result = fut.result(timeout=2.0)
+            assert result.errors
+            joined = " ".join(str(e) for e in result.errors)
+            assert "action_summary" in joined
+        finally:
+            gen.shutdown()
+
+    def test_room_history_persists_action_summary(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"ok","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+        try:
+            state = _base_state(screen_type="MAP")
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+
+            _ = gen.render_prompt(state)
+            assert pe.calls
+            _scene, _state, _knowledge, runtime = pe.calls[-1]
+            rh = runtime.get("room_history")
+            assert isinstance(rh, list) and rh
+            assert rh[0].get("action_summary") == "Chose option 0."
+        finally:
+            gen.shutdown()
+
+    def test_turn_history_persists_action_summary_for_combat(self) -> None:
+        pe = FakePromptEngine()
+        llm = FakeLLMClient(
+            raw_text='{"action":{"type":"END"},"action_summary":"End the turn.","reason":"ok","plan":"n/a"}'
+        )
+        gen = SuggestionGenerator(
+            prompt_engine=pe, llm_client=llm, min_interval_seconds=0
+        )
+        try:
+            state: dict[str, Any] = {
+                "ready_for_command": True,
+                "in_game": True,
+                "available_commands": ["end", "wait"],
+                "game_state": {
+                    "screen_type": "NONE",
+                    "room_phase": "COMBAT",
+                    "combat_state": {
+                        "turn": 1,
+                        "hand": [],
+                        "monsters": [],
+                        "player": {"powers": []},
+                    },
+                },
+            }
+            fut = gen.request_suggestion(state)
+            assert fut is not None
+            r = fut.result(timeout=2.0)
+            assert r.errors == []
+
+            _ = gen.render_prompt(state)
+            assert pe.calls
+            scene_type, _st, _knowledge, runtime = pe.calls[-1]
+            assert scene_type == "COMBAT"
+            th = runtime.get("turn_history")
+            assert isinstance(th, list) and th
+            assert th[0].get("action_summary") == "End the turn."
+        finally:
+            gen.shutdown()
+
     def test_combat_play_has_target_validation_error_triggers_single_retry(
         self,
     ) -> None:
@@ -242,9 +328,9 @@ class TestSuggestionGenerator:
         llm = FakeLLMClientSeq(
             raw_texts=[
                 # attempt1: invalid (has_target=false but includes target_index)
-                '{"action":{"type":"PLAY","card_uuid":"u1","target_index":2},"reason":"r","plan":"p"}',
+                '{"action":{"type":"PLAY","card_uuid":"u1","target_index":2},"action_summary":"Play card u1 on target 2.","reason":"r","plan":"p"}',
                 # attempt2: corrected
-                '{"action":{"type":"PLAY","card_uuid":"u1"},"reason":"r","plan":"p"}',
+                '{"action":{"type":"PLAY","card_uuid":"u1"},"action_summary":"Play card u1.","reason":"r","plan":"p"}',
             ]
         )
         gen = SuggestionGenerator(
@@ -294,9 +380,9 @@ class TestSuggestionGenerator:
         llm = FakeLLMClientSeq(
             raw_texts=[
                 # attempt1: invalid (requires_target=false but includes target_index)
-                '{"action":{"type":"POTION","mode":"use","slot":0,"target_index":1},"reason":"r","plan":"p"}',
+                '{"action":{"type":"POTION","mode":"use","slot":0,"target_index":1},"action_summary":"Use potion in slot 0 on target 1.","reason":"r","plan":"p"}',
                 # attempt2: corrected
-                '{"action":{"type":"POTION","mode":"use","slot":0},"reason":"r","plan":"p"}',
+                '{"action":{"type":"POTION","mode":"use","slot":0},"action_summary":"Use potion in slot 0.","reason":"r","plan":"p"}',
             ]
         )
         gen = SuggestionGenerator(
@@ -333,7 +419,7 @@ class TestSuggestionGenerator:
         """Test 3: Invalid verb not present in available_commands becomes WAIT."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"PLAY","card_uuid":"u1"},"reason":"do something","plan":"n/a"}'
+            raw_text='{"action":{"type":"PLAY","card_uuid":"u1"},"action_summary":"Play card u1.","reason":"do something","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -357,7 +443,7 @@ class TestSuggestionGenerator:
         gate = threading.Event()
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"ok","plan":"next"}',
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"ok","plan":"next"}',
             gate=gate,
         )
         gen = SuggestionGenerator(
@@ -395,7 +481,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation passes with normal intents in COMBAT."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"normal","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"normal","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -432,7 +518,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation fails with 'debug' intent."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"debug detected","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"debug detected","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -468,7 +554,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation fails with non-string intent."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"invalid type","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"invalid type","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -512,14 +598,14 @@ class TestSuggestionGenerator:
             created.append(cfg.model)
             if cfg.model == "c_model":
                 return FakeLLMClient(
-                    raw_text='{"action":{"type":"END"},"reason":"combat","plan":"end turn"}'
+                    raw_text='{"action":{"type":"END"},"action_summary":"End the turn.","reason":"combat","plan":"end turn"}'
                 )
             if cfg.model == "m_model":
                 return FakeLLMClient(
-                    raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"map","plan":"advance"}'
+                    raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"map","plan":"advance"}'
                 )
             return FakeLLMClient(
-                raw_text='{"action":{"type":"WAIT"},"reason":"default","plan":"n/a"}'
+                raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"default","plan":"n/a"}'
             )
 
         routing = _routing_cfg(
@@ -529,7 +615,7 @@ class TestSuggestionGenerator:
         gen = SuggestionGenerator(
             prompt_engine=pe,
             llm_client=FakeLLMClient(
-                raw_text='{"action":{"type":"WAIT"},"reason":"fallback","plan":"n/a"}'
+                raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"fallback","plan":"n/a"}'
             ),
             routing_config=routing,
             llm_client_factory=factory,
@@ -573,7 +659,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation fails with empty intent."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"empty intent","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"empty intent","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -609,7 +695,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation always passes for non-COMBAT scenes."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"ok","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -638,7 +724,7 @@ class TestSuggestionGenerator:
         """Test T6: Intent validation failed flag prevents infinite retry loop."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"blocked","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"blocked","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -690,7 +776,7 @@ class TestSuggestionGenerator:
     ) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -770,7 +856,7 @@ class TestSuggestionGenerator:
     def test_map_summary_is_persisted_and_recomputed_only_on_map(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -832,7 +918,7 @@ class TestSuggestionGenerator:
         """After a MAP CHOOSE, map_summary should include only selected_choice_summary."""
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick path","plan":"n/a"}'
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"pick path","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -885,7 +971,7 @@ class TestSuggestionGenerator:
         """
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"reason":"pick rest","plan":"n/a"}'
+            raw_text='{"action":{"type":"CHOOSE","choice_index":0},"action_summary":"Chose option 0.","reason":"pick rest","plan":"n/a"}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -960,7 +1046,7 @@ class TestSuggestionGenerator:
     def test_render_prompt_injects_v04_knowledge_blocks_for_combat(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         kb = KnowledgeBase()
         # Ensure character_knowledge is non-empty.
@@ -1017,7 +1103,7 @@ class TestSuggestionGenerator:
     def test_render_prompt_injects_monster_knowledge_for_combat(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         kb = KnowledgeBase()
         kb.enemies["spike slime (s)"] = {
@@ -1085,7 +1171,7 @@ class TestSuggestionGenerator:
     def test_combat_unknown_monster_returns_errors_and_skips_llm(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         kb = KnowledgeBase()
 
@@ -1133,7 +1219,7 @@ class TestSuggestionGenerator:
     def test_render_prompt_injects_character_knowledge_for_non_combat(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"action":{"type":"WAIT"},"reason":"ok","plan":"n/a"}'
+            raw_text='{"action":{"type":"WAIT"},"action_summary":"Wait.","reason":"ok","plan":"n/a"}'
         )
         kb = KnowledgeBase()
         kb.archetypes["ironclad"] = {"core": {"gameplan": "Strength scaling"}}
