@@ -122,9 +122,9 @@ class TestPromptEngine:
             runtime={"map_summary": "OVERRIDE_MAP_SUMMARY"},
         )
         assert "#### Map Summary" in prompt
-        assert "OVERRIDE_MAP_SUMMARY" in prompt
-        # If override is used, the computed JSON marker should not appear.
-        assert '"map_summary"' not in prompt
+        # MAP scene should ignore runtime memory map_summary and always compute per-choice summary.
+        assert "OVERRIDE_MAP_SUMMARY" not in prompt
+        assert '"map_summary"' in prompt
 
     def test_deck_summary_is_injected_into_prompt(self) -> None:
         engine = PromptEngine()

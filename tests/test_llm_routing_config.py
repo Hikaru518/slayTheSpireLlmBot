@@ -52,9 +52,9 @@ def test_save_and_load_llm_routing_config_roundtrip(
             "timeout_seconds": 120.0,
         },
         "MAP": {
-            "provider": "openai",
-            "model": "gpt-4o",
-            "base_url": "https://api.openai.com/v1",
+            "provider": "qwen",
+            "model": "qwen-plus",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "temperature": 0.0,
             "max_tokens": 1024,
             "timeout_seconds": 60.0,
@@ -63,7 +63,7 @@ def test_save_and_load_llm_routing_config_roundtrip(
     routing_cfg = config.LLMRoutingConfig(
         global_config=global_cfg,
         routing=routing,
-        provider_api_keys={"openai": "k_map"},
+        provider_api_keys={"qwen": "k_map"},
     )
 
     config.save_llm_routing_config(routing_cfg)
@@ -78,7 +78,7 @@ def test_save_and_load_llm_routing_config_roundtrip(
     eff_map = loaded.effective_config("MAP")
 
     assert eff_combat.model == "deepseek-reasoner"
-    assert eff_map.model == "gpt-4o"
+    assert eff_map.model == "qwen-plus"
     assert eff_combat.provider != eff_map.provider
     assert eff_combat.base_url != eff_map.base_url
     # API key comes from provider_api_keys when routing switches providers.

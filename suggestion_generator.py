@@ -235,7 +235,7 @@ def _parse_deck_summary_only_strict_json(raw_text: str) -> DeckSummaryResult:
     """Parse strict deck-summary-only JSON.
 
     Expected shape (strict):
-      {"memory":{"deck_summary":{"summary":"...","key_cards":["..."]}}}
+      {"memory":{"deck_summary":{"summary":"...","key_cards":["..."],"archetype":"..."}}}
     """
     cleaned = strip_code_fences(raw_text or "")
     obj = extract_first_json_object(cleaned)
@@ -281,12 +281,16 @@ def _parse_deck_summary_only_strict_json(raw_text: str) -> DeckSummaryResult:
             raw=cleaned,
         )
 
-    # Strict deck_summary keys.
-    if set(ds.keys()) != {"summary", "key_cards"}:
+    # Strict deck_summary keys (allow optional 'archetype').
+    required_keys = {"summary", "key_cards"}
+    allowed_keys = {"summary", "key_cards", "archetype"}
+    ds_keys = set(ds.keys())
+    if not required_keys.issubset(ds_keys) or any(k not in allowed_keys for k in ds_keys):
         return DeckSummaryResult(
             deck_summary={},
             errors=[
-                "DECK_SUMMARY: memory.deck_summary keys must be ['summary','key_cards'], "
+                "DECK_SUMMARY: memory.deck_summary keys must include ['summary','key_cards'] "
+                "and may optionally include ['archetype']; "
                 f"got: {sorted(ds.keys())}"
             ],
             raw=cleaned,
@@ -333,8 +337,23 @@ def _parse_deck_summary_only_strict_json(raw_text: str) -> DeckSummaryResult:
             raw=cleaned,
         )
 
+    archetype = ds.get("archetype")
+    if archetype is not None:
+        if not isinstance(archetype, str) or not archetype.strip():
+            return DeckSummaryResult(
+                deck_summary={},
+                errors=[
+                    "DECK_SUMMARY: memory.deck_summary.archetype must be a non-empty string if provided"
+                ],
+                raw=cleaned,
+            )
+
+    out: dict[str, Any] = {"summary": summary.strip(), "key_cards": key_cards}
+    if isinstance(archetype, str) and archetype.strip():
+        out["archetype"] = archetype.strip()
+
     return DeckSummaryResult(
-        deck_summary={"summary": summary.strip(), "key_cards": key_cards},
+        deck_summary=out,
         errors=[],
         raw=cleaned,
     )
@@ -1498,6 +1517,7 @@ class SuggestionGenerator:
             return ""
         summary = deck_summary.get("summary")
         key_cards = deck_summary.get("key_cards")
+        archetype = deck_summary.get("archetype")
         if not isinstance(summary, str) or not summary.strip():
             return ""
         s = summary.strip()
@@ -1511,6 +1531,9 @@ class SuggestionGenerator:
             if cards:
                 out_lines.append("")
                 out_lines.append("key_cards: " + ", ".join(cards[:5]))
+        if isinstance(archetype, str) and archetype.strip():
+            out_lines.append("")
+            out_lines.append("archetype: " + archetype.strip())
         return "\n".join(out_lines).strip()
 
     @staticmethod

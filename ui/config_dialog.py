@@ -29,6 +29,7 @@ _PROVIDERS: list[tuple[str, LLMProvider]] = [
     ("DeepSeek", "deepseek"),
     ("OpenAI", "openai"),
     ("GLM (Zhipu)", "glm"),
+    ("Qwen (DashScope)", "qwen"),
 ]
 
 _DEEPSEEK_MODELS = ["deepseek-chat", "deepseek-reasoner"]
@@ -43,18 +44,24 @@ _GLM_MODELS = [
     "glm-4-plus",
     "glm-4-long",
 ]
+_QWEN_MODELS = ["qwen-turbo", "qwen-plus", "qwen-max", "qwen3-max-preview"]
 
 _DEFAULT_BASE_URLS: dict[LLMProvider, str] = {
     "deepseek": "https://api.deepseek.com/v1",
     "openai": "https://api.openai.com/v1",
     # GLM OpenAI-compatible base URL (see: https://docs.bigmodel.cn/cn/guide/start/model-overview)
     "glm": "https://open.bigmodel.cn/api/paas/v4",
+    # Qwen (DashScope / Model Studio) OpenAI-compatible base URL
+    # (Regional alternatives: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+    #  and https://dashscope-us.aliyuncs.com/compatible-mode/v1)
+    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
 }
 
 _DEFAULT_MODELS: dict[LLMProvider, str] = {
     "deepseek": _DEEPSEEK_MODELS[0],
     "openai": _OPENAI_MODELS[0],
     "glm": _GLM_MODELS[0],
+    "qwen": _QWEN_MODELS[1],
 }
 
 _ROUTING_SCENES: list[str] = [
@@ -97,11 +104,16 @@ class ConfigDialog(tk.Toplevel):
 
         # v0.4: per-provider API keys (Global). These are used when routing switches providers.
         # Back-compat: if only the legacy global api_key exists, prefill the selected provider key.
-        initial_provider_keys: dict[LLMProvider, str] = {"deepseek": "", "openai": "", "glm": ""}
+        initial_provider_keys: dict[LLMProvider, str] = {
+            "deepseek": "",
+            "openai": "",
+            "glm": "",
+            "qwen": "",
+        }
         try:
             pk = getattr(self._initial_routing, "provider_api_keys", None)
             if isinstance(pk, dict):
-                for p in ("deepseek", "openai", "glm"):
+                for p in ("deepseek", "openai", "glm", "qwen"):
                     v = pk.get(p)
                     if isinstance(v, str) and v.strip():
                         initial_provider_keys[p] = v.strip()
@@ -125,7 +137,7 @@ class ConfigDialog(tk.Toplevel):
                     k = ov.get("api_key")
                     if (
                         isinstance(p, str)
-                        and p in ("deepseek", "openai", "glm")
+                        and p in ("deepseek", "openai", "glm", "qwen")
                         and isinstance(k, str)
                         and k.strip()
                         and not initial_provider_keys.get(p)  # type: ignore[arg-type]
@@ -138,6 +150,7 @@ class ConfigDialog(tk.Toplevel):
             "deepseek": tk.StringVar(value=initial_provider_keys["deepseek"]),
             "openai": tk.StringVar(value=initial_provider_keys["openai"]),
             "glm": tk.StringVar(value=initial_provider_keys["glm"]),
+            "qwen": tk.StringVar(value=initial_provider_keys["qwen"]),
         }
 
         # ---- Layout ----
@@ -206,6 +219,14 @@ class ConfigDialog(tk.Toplevel):
             api_frame, textvariable=self._provider_api_key_vars["glm"], show="*"
         )
         self._glm_api_entry.grid(row=2, column=1, sticky="ew", pady=3)
+
+        ttk.Label(api_frame, text="Qwen:").grid(
+            row=3, column=0, sticky="w", padx=(0, 8), pady=3
+        )
+        self._qwen_api_entry = ttk.Entry(
+            api_frame, textvariable=self._provider_api_key_vars["qwen"], show="*"
+        )
+        self._qwen_api_entry.grid(row=3, column=1, sticky="ew", pady=3)
 
         model_frame = ttk.LabelFrame(global_tab, text="Model", padding=(8, 6))
         model_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -452,6 +473,10 @@ class ConfigDialog(tk.Toplevel):
             self._model_cb.configure(values=_GLM_MODELS)
             if self._model_var.get().strip() == "":
                 self._model_var.set(_GLM_MODELS[0])
+        elif provider == "qwen":
+            self._model_cb.configure(values=_QWEN_MODELS)
+            if self._model_var.get().strip() == "":
+                self._model_var.set(_QWEN_MODELS[0])
         else:
             # Reserved providers: allow free-form, but no official list yet.
             self._model_cb.configure(values=[])
@@ -507,6 +532,10 @@ class ConfigDialog(tk.Toplevel):
             cb.configure(values=_GLM_MODELS)
             if str(vars["model"].get()).strip() == "":
                 vars["model"].set(_GLM_MODELS[0])
+        elif provider == "qwen":
+            cb.configure(values=_QWEN_MODELS)
+            if str(vars["model"].get()).strip() == "":
+                vars["model"].set(_QWEN_MODELS[0])
         else:
             cb.configure(values=[])
 
@@ -538,6 +567,7 @@ class ConfigDialog(tk.Toplevel):
             "deepseek": self._provider_api_key_vars["deepseek"].get().strip(),
             "openai": self._provider_api_key_vars["openai"].get().strip(),
             "glm": self._provider_api_key_vars["glm"].get().strip(),
+            "qwen": self._provider_api_key_vars["qwen"].get().strip(),
         }
         # For back-compat: global_config.api_key remains, but is derived from selected provider's key.
         api_key = provider_api_keys.get(provider, "").strip()
@@ -615,8 +645,8 @@ class ConfigDialog(tk.Toplevel):
             except Exception:
                 return None, f"{scene}: Timeout must be a number."
 
-            if provider not in ("deepseek", "openai", "glm"):
-                return None, f"{scene}: Provider must be one of deepseek/openai/glm."
+            if provider not in ("deepseek", "openai", "glm", "qwen"):
+                return None, f"{scene}: Provider must be one of deepseek/openai/glm/qwen."
             if not model:
                 return None, f"{scene}: Model must not be empty."
             if not base_url:
@@ -648,6 +678,7 @@ class ConfigDialog(tk.Toplevel):
             "deepseek": self._provider_api_key_vars["deepseek"].get().strip(),
             "openai": self._provider_api_key_vars["openai"].get().strip(),
             "glm": self._provider_api_key_vars["glm"].get().strip(),
+            "qwen": self._provider_api_key_vars["qwen"].get().strip(),
         }
         used: set[str] = {str(global_cfg.provider)}
         for _scene, ov in routing.items():
@@ -655,7 +686,11 @@ class ConfigDialog(tk.Toplevel):
                 p = ov.get("provider")
                 if isinstance(p, str) and p.strip():
                     used.add(p.strip().lower())
-        missing = [p for p in sorted(used) if p in ("deepseek", "openai", "glm") and not provider_keys.get(p)]  # type: ignore[arg-type]
+        missing = [
+            p
+            for p in sorted(used)
+            if p in ("deepseek", "openai", "glm", "qwen") and not provider_keys.get(p)  # type: ignore[arg-type]
+        ]
         if missing:
             return None, f"Missing API key for provider(s): {', '.join(missing)}"
 
@@ -676,7 +711,7 @@ class ConfigDialog(tk.Toplevel):
         base = LLMConfig()
         self._provider_cb.set(self._provider_display_name(base.provider))
         self._provider_var.set(base.provider)
-        for p in ("deepseek", "openai", "glm"):
+        for p in ("deepseek", "openai", "glm", "qwen"):
             try:
                 self._provider_api_key_vars[p].set("")
             except Exception:

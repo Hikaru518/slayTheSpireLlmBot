@@ -31,6 +31,11 @@ You control the player character and must make decisions to win the run.
 {{include:../game_knowledge/gameplay/Intent.md}}
 ```
 
+**Buffs (Positive Effects)**: All buffs that can affect you or enemies, including their stacking behavior and sources.
+```
+{{include:../game_knowledge/gameplay/Buff.md}}
+```
+
 **Debuffs (Negative Effects)**: All debuffs that can affect you or enemies, including their stacking behavior and sources.
 ```
 {{include:../game_knowledge/gameplay/Debuff.md}}
@@ -128,6 +133,24 @@ If a relic's counter in the state JSON is "-2", this usually means the relic has
 
 It means Lizard Tail is already used and cannot be triggered.
 
+
+### Card Reward Selection Strategy
+
+When you are making decision to change your deck, you may reference strong decks and strategies summarized by the community. These can be found in the "CHARACTER KNOWLEDGE" section above.
+
+In the early game (especially Act 1), your current deck likely lacks powerful core cards. Your best course of action is to:
+
+1. Check if your deck is already aligning with a specific archetype. If so, you should select core cards that fit and reinforce that archetype.
+2. If your deck does not align with any archetype:
+   2.1. Choose a card that is simply stronger than your current options (since most early-game cards are weak).
+   2.2. Alternatively, pick a card that could help move your deck in the direction of a viable strategy.
+
+When you are in a dangerous situation or anticipate difficult encounters, prioritize cards that offer immediate assistance to your deck.
+Look for synergies in your current deck when selecting rewards. After each battle, you can add a new card to your deck from a random selection. While it may be tempting to pick cards to build toward a specific deck archetype, there's no guarantee you'll find the needed supporting cards in the future. Instead, focus on cards that complement your deck and form effective combinations. Strictly forcing a deck strategy early can be risky.
+
+If you believe your deck is already well-optimized and all the offered cards are weaker than what you have, you can consider skipping the card reward this time.
+
+
 ---
 
 ## === YOUR MEMORY ===
@@ -137,7 +160,16 @@ It means Lizard Tail is already used and cannot be triggered.
 #### Map Summary
 {{var:map_summary}}
 
-checkpoint: one point is a checkpoint if one of the following situations exists: (1) Have more than one child nodes. (2) This node is a boss fight.
+map_summary (json) explanation:
+- map_summary.choices: keyed by the exact choice string in choice_list (e.g. "x=4").
+- For each choice:
+  - start_node: the mapped node {x,y,symbol} from screen_state.next_nodes for that choice (symbol may be "").
+  - paths_to_next_checkpoint: all possible paths (lists of {x,y,symbol}) from this choice to the next checkpoint.
+  - nearest_specials: shortest edge distance (steps) to the nearest rest/chest/shop/elite reachable from that choice; null means not found within search/known nodes.
+  - to_boss_max_counts: maximum possible counts along any path from that choice to the inferred boss target(s). Keys: elites/monsters/events/shops/rests. null means unreachable/unknown.
+  - warnings: data-quality warnings for that choice (e.g. missing nodes in emitted map).
+- map_summary.global_warnings: issues affecting the whole summary (e.g. cannot infer boss depth).
+- checkpoint: one point is a checkpoint if one of the following situations exists: (1) Have more than one child nodes. (2) This node is a boss fight.
 
 #### Deck Summary
 {{var:deck_summary}}
@@ -234,7 +266,7 @@ Action object schema (strict, required):
 
 Supported action types (general):
 - {"type":"WAIT","frames":60}              # frames is optional; default is OK
-- {"type":"CHOOSE","choice_index":0}       # or {"type":"CHOOSE","choice_name":"..."}
+- {"type": "CHOOSE", "choice_index": <int>}           # index starts from 0    
 - {"type":"SKIP"} / {"type":"PROCEED"} / {"type":"CONFIRM"} / {"type":"RETURN"} / {"type":"CANCEL"} / {"type":"LEAVE"}
 - {"type":"POTION","mode":"use","slot":0,"target_index":0}   # target_index optional
 
@@ -271,9 +303,7 @@ WAIT
   - Optional: "frames": <int> (WAIT frames in CommunicationMod)
 
 CHOOSE
-- {"type": "CHOOSE", "choice_index": <int>}  
-- {"type": "CHOOSE", "choice_name": "<str>"}  
-  - One of "choice_index" (0-based) or "choice_name" (must match valid entry); not both.
+- {"type": "CHOOSE", "choice_index": <int>}  // index starts from 0
 
 POTION
 - {"type": "POTION", "mode": "use/discard", "slot": <int>}  

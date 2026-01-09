@@ -461,3 +461,101 @@ Turn Memory（v0.5，COMBAT only）：
 
 - **Turn Memory 可读性（COMBAT）**
   - 同一 turn 内生成多次建议：`turn_history` 最新在最前，且每条包含 `action_summary`；PLAY 情况下仍保留 `card` enrichment。
+
+## Goal 3: 接入 Qwen API
+
+### background
+
+当前 bot 表现不好。具体来说是这样的：
+
+Deepseek 在选卡和战斗阶段都没有表现得很好。
+glm 可以 build 出一个很不错的 deck（perfect strike deck），而且打牌也会根据这个 deck 策略打。但是 glm 经常会陷入 infinite loop 的 output 中，导致没办法一直用。
+所以要试一试 qwen。
+
+参考：阿里云官方文档（OpenAI 兼容接口）：
+- `https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope`
+
+### goal
+
+- 在 `llm_config.json`/GUI 配置中新增 provider：`qwen`。
+- 保持强约束：**不引入 provider-specific SDK，不手写 HTTP**；Qwen 仍然只通过 `OpenAI(base_url=..., api_key=...)` 调用。
+- 支持：Global 选择 `qwen` + Routing 按 scene 路由到 `qwen`，并可通过 GUI 的 **Test / Test & Save** 做连通性验证。
+
+### Tech Design
+
+#### Scope / Non-goals
+
+- **Scope（本迭代必须做）**
+  - `provider` 增加 `qwen`（与 `deepseek/openai/glm` 同级）。
+  - Qwen 以 OpenAI-compatible 模式接入：`base_url + api_key + model + (temperature/max_tokens/timeout_seconds)`。
+  - GUI：可配置 Qwen 的 API Key，并在 Routing 里选择 `qwen`。
+
+- **Non-goals（明确不做）**
+  - 不维护完整的 Qwen 模型列表与动态拉取；模型名允许用户自由输入，GUI 只提供常用默认值/候选项。
+  - 不引入 Qwen 的视觉/多模态能力（例如 VL 模型、图片输入）；本项目只用文本 `chat.completions` 形态。
+
+#### Config（约定 / 默认值）
+
+- provider 值：`qwen`
+- 默认（可改）：
+  - `base_url`（国内）：`https://dashscope.aliyuncs.com/compatible-mode/v1`
+  - `base_url`（海外可选）：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`、`https://dashscope-us.aliyuncs.com/compatible-mode/v1`
+  - `model`（候选）：`qwen-turbo` / `qwen-plus` / `qwen-max`
+
+`llm_config.json`（v0.4/v0.5 routing schema）建议形态（示例）：
+
+```json
+{
+  "provider": "qwen",
+  "model": "qwen-plus",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "temperature": 0.2,
+  "max_tokens": 512,
+  "timeout_seconds": 180.0,
+  "routing": {
+    "COMBAT": { "provider": "qwen", "model": "qwen-plus", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+    "MAP": { "provider": "openai", "model": "gpt-4o-mini", "base_url": "https://api.openai.com/v1" }
+  },
+  "api_keys": {
+    "qwen": "YOUR_DASHSCOPE_API_KEY",
+    "openai": "YOUR_OPENAI_KEY"
+  }
+}
+```
+
+说明：
+- `api_keys` 用于在 routing 切换 provider 时选择对应密钥（避免把密钥写在 routing entry 里）。
+- 环境变量 `STS_LLM_API_KEY` 仍然是最高优先级（但它只有一个值；多 provider 场景推荐用 `api_keys` 存储各 provider key）。
+
+#### UI / Test（验收导向）
+
+- `Configure LLM`（Global tab）
+  - Provider 下拉可选择 `Qwen (DashScope)`。
+  - Global tab 的 API Keys 区域包含 Qwen 的输入框。
+  - 默认 base_url/model 会随 provider 切换（若用户尚未手动改动）。
+
+- `Configure LLM`（Routing tab）
+  - 每个 scene 的 Provider 下拉支持选择 `qwen`。
+  - `Test` / `Test & Save`：对选定 scene 的 effective config 发起一次极小 prompt 的连通性调用，以“能成功返回”为通过标准。
+
+#### Implementation touch points（影响文件/落点）
+
+- `config.py`
+  - `LLMProvider` 增加 `qwen`，并在 `_parse_provider`、`api_keys/provider_api_keys` 的读写逻辑中放行 `qwen`。
+- `llm_client.py`
+  - `create_llm_client()` 中把 `qwen` 作为 OpenAI-compatible provider，复用 `OpenAIClient` 调用。
+- `ui/config_dialog.py`
+  - Provider 列表增加 `Qwen (DashScope)`。
+  - 默认 `base_url`/`model` 增加 Qwen 值；API Keys 区域增加 Qwen 输入框；routing provider 校验放行 `qwen`。
+- tests
+  - routing roundtrip 覆盖：scene 路由到 `qwen` 时能够从 `api_keys` 取到对应 key。
+  - provider parsing 覆盖：`STS_LLM_PROVIDER=qwen` 可被接受并生效。
+
+#### Acceptance / Tests（最小验收）
+
+- **配置可用性**
+  - GUI 能选择 `qwen`，填写 key/base_url/model 后点击 `Test`，得到 “LLM test ok”。\n+
+- **路由可用性**
+  - `MAP` scene 路由到 `qwen` 时，effective config 的 `provider/model/base_url` 与配置一致，且 API key 来自 `api_keys.qwen`。\n+
+- **不破坏现有 provider**
+  - 现有 `deepseek/openai/glm` 配置与测试通过（回归保障）。\n*** End Patch**ে 公众号天天中彩票: functions.ApplyPatch  北京pk赛车assistant to=functions.ApplyPatch (commentary)  心博assistant to=functions.ApplyPatch (commentary)  大发快三怎么json

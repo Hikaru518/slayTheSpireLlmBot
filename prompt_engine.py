@@ -133,6 +133,7 @@ _MAP_PROTOCOL_CACHE: str | None = None
 _GRID_PROTOCOL_CACHE: str | None = None
 _SHOP_SCREEN_PROTOCOL_CACHE: str | None = None
 _STATE_SPEC_CACHE: str | None = None
+_ARCHETYPE_KNOWLEDGE_CACHE: dict[str, str] = {}
 
 
 def _project_root() -> Path:
@@ -193,6 +194,62 @@ def _load_gameplay_knowledge_block() -> str:
 
     _GAMEPLAY_KNOWLEDGE_CACHE = "\n".join(lines).strip()
     return _GAMEPLAY_KNOWLEDGE_CACHE
+
+
+def _norm_character_class_key(character_class: str | None) -> str:
+    """Normalize player class string to an archetype filename key.
+
+    Examples:
+    - IRONCLAD -> ironclad
+    - THE_SILENT -> silent
+    - SILENT -> silent
+    """
+    if not isinstance(character_class, str) or not character_class.strip():
+        return "unknown"
+    s = character_class.strip().upper()
+    if s.startswith("THE_"):
+        s = s[len("THE_") :]
+    return s.strip().lower() if s.strip() else "unknown"
+
+
+def _load_deck_archetype_knowledge_block(character_class: str | None) -> str:
+    """Load and cache archetype knowledge JSON for a character class (best-effort).
+
+    Returned string is suitable to embed in static instructions as quoted reference.
+    """
+    key = _norm_character_class_key(character_class)
+    cached = _ARCHETYPE_KNOWLEDGE_CACHE.get(key)
+    if isinstance(cached, str) and cached.strip():
+        return cached
+
+    rel = f"game_knowledge/archetypes/{key}.json"
+    p = _project_root() / "game_knowledge" / "archetypes" / f"{key}.json"
+    if not p.exists():
+        out = "\n".join(
+            [
+                "=== DECK ARCHETYPE KNOWLEDGE (REFERENCE; quoted) ===",
+                f"NOTE: archetype file not found for class={character_class!r}.",
+                f"Expected file: {rel}",
+            ]
+        ).strip()
+        _ARCHETYPE_KNOWLEDGE_CACHE[key] = out
+        return out
+
+    try:
+        content = p.read_text(encoding="utf-8").strip()
+    except Exception as e:
+        content = f"(FAILED TO READ {rel}: {type(e).__name__}: {e})"
+
+    out = "\n".join(
+        [
+            "=== DECK ARCHETYPE KNOWLEDGE (REFERENCE; quoted) ===",
+            f"--- BEGIN QUOTED FILE: {rel} ---",
+            content,
+            f"--- END QUOTED FILE: {rel} ---",
+        ]
+    ).strip()
+    _ARCHETYPE_KNOWLEDGE_CACHE[key] = out
+    return out
 
 
 def _load_combat_protocol_block() -> str:
@@ -799,22 +856,53 @@ class PromptEngine:
 
         # Memory vars (best-effort)
         map_summary_txt = ""
-        rt_ms = runtime.get("map_summary")
-        if isinstance(rt_ms, str) and rt_ms.strip():
-            map_summary_txt = rt_ms.strip()
-        elif isinstance(rt_ms, dict) and rt_ms:
+        if _norm_scene_type(scene_type) == "MAP":
+            # MAP scene: always inject a freshly computed per-choice map_summary for decision-time.
+            # Do NOT use runtime["map_summary"] here, because runtime holds the persisted memory
+            # wrapper (selected_choice_summary) meant for non-MAP scenes.
             try:
-                map_summary_txt = json.dumps(
-                    rt_ms, ensure_ascii=False, indent=2, sort_keys=True
-                ).strip()
-            except Exception:
-                map_summary_txt = _as_json(rt_ms)
-        else:
-            try:
-                ms = build_map_summary(gs)
-                map_summary_txt = _as_json(ms)
+                summary = build_map_summary(gs)
+                txt = _as_json(summary)
+                max_chars = _parse_int_env(
+                    os.getenv("STS_MAP_SUMMARY_MAX_CHARS"), default=4000
+                )
+                if (
+                    isinstance(max_chars, int)
+                    and max_chars > 0
+                    and isinstance(txt, str)
+                    and len(txt) > max_chars
+                ):
+                    summary = {
+                        "map_summary": {
+                            "choices": {},
+                            "global_warnings": [
+                                f"map_summary omitted due to size limit (len={len(txt)} > max_chars={max_chars})"
+                            ],
+                        }
+                    }
+                    txt = _as_json(summary)
+                map_summary_txt = txt
             except Exception:
                 map_summary_txt = ""
+        else:
+            # Non-MAP scenes: prefer persisted memory map_summary (selected_choice_summary wrapper).
+            rt_ms = runtime.get("map_summary")
+            if isinstance(rt_ms, str) and rt_ms.strip():
+                map_summary_txt = rt_ms.strip()
+            elif isinstance(rt_ms, dict) and rt_ms:
+                try:
+                    map_summary_txt = json.dumps(
+                        rt_ms, ensure_ascii=False, indent=2, sort_keys=True
+                    ).strip()
+                except Exception:
+                    map_summary_txt = _as_json(rt_ms)
+            else:
+                # Fallback: compute something reasonable if runtime memory is missing.
+                try:
+                    ms = build_map_summary(gs)
+                    map_summary_txt = _as_json(ms)
+                except Exception:
+                    map_summary_txt = ""
 
         deck_summary_txt = ""
         if isinstance(runtime.get("deck_summary"), str):
@@ -1767,11 +1855,20 @@ class PromptEngine:
                 ]
             )
         )
-        # Allow DECK_SUMMARY template to include the full gameplay knowledge block.
-        if isinstance(static, str) and "{{var:gameplay_knowledge_block}}" in static:
+        # Allow DECK_SUMMARY template to include gameplay + archetype knowledge blocks.
+        if isinstance(static, str) and (
+            ("{{var:gameplay_knowledge_block}}" in static)
+            or ("{{var:deck_archetype_knowledge}}" in static)
+        ):
+            archetype_block = _load_deck_archetype_knowledge_block(
+                game_state.get("class")
+            )
             static = self._template_loader.render_text(
                 static,
-                vars={"gameplay_knowledge_block": self._gameplay_knowledge_block},
+                vars={
+                    "gameplay_knowledge_block": self._gameplay_knowledge_block,
+                    "deck_archetype_knowledge": archetype_block,
+                },
             ).strip()
 
         return self._build_prompt(

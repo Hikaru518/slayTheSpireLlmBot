@@ -1231,6 +1231,7 @@ class MainWindow(tk.Tk):
         if isinstance(deck_summary, dict):
             summary = deck_summary.get("summary")
             key_cards = deck_summary.get("key_cards")
+            archetype = deck_summary.get("archetype")
             if isinstance(summary, str) and summary.strip():
                 lines = [summary.strip()]
                 if isinstance(key_cards, list):
@@ -1242,6 +1243,9 @@ class MainWindow(tk.Tk):
                     if cards:
                         lines.append("")
                         lines.append("key_cards: " + ", ".join(cards[:5]))
+                if isinstance(archetype, str) and archetype.strip():
+                    lines.append("")
+                    lines.append("archetype: " + archetype.strip())
                 return "\n".join(lines).strip() + "\n"
         # Fallback.
         return (str(deck_summary) if deck_summary is not None else "").strip() + "\n"

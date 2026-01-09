@@ -799,7 +799,7 @@ class TestSuggestionGenerator:
     def test_deck_summary_request_updates_memory_and_clears_needs_update(self) -> None:
         pe = FakePromptEngine()
         llm = FakeLLMClient(
-            raw_text='{"memory":{"deck_summary":{"summary":"We are a block deck. Play defensively and scale.","key_cards":["Ghostly Armor"]}}}'
+            raw_text='{"memory":{"deck_summary":{"summary":"We are a block deck. Play defensively and scale.","key_cards":["Ghostly Armor"],"archetype":"Defensive block scaling"}}}'
         )
         gen = SuggestionGenerator(
             prompt_engine=pe, llm_client=llm, min_interval_seconds=0
@@ -818,12 +818,14 @@ class TestSuggestionGenerator:
             assert isinstance(r.deck_summary, dict)
             assert "block deck" in str(r.deck_summary.get("summary", "")).lower()
             assert r.deck_summary.get("key_cards") == ["Ghostly Armor"]
+            assert "block" in str(r.deck_summary.get("archetype", "")).lower()
 
             # Next prompt render should include stored deck_summary and not require update.
             _ = gen.render_prompt(state)
             _scene, _state2, _knowledge, runtime = pe.calls[-1]
             assert runtime.get("deck_summary_needs_update") is False
             assert "block deck" in str(runtime.get("deck_summary", "")).lower()
+            assert "archetype:" in str(runtime.get("deck_summary", "")).lower()
         finally:
             gen.shutdown()
 

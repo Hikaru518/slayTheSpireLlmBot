@@ -216,7 +216,12 @@ def _nearest_specials(
     targets = {"rest": "R", "chest": "T", "shop": "$", "elite": "E"}
     dist: dict[str, Optional[int]] = {k: None for k in targets.keys()}
 
-    q: Deque[Tuple[Coord, int]] = deque([(start, 0)])
+    # IMPORTANT semantics:
+    # - On the MAP screen, a choice corresponds to the *next* room you will enter.
+    # - We want distances in "rooms from current position before moving", so the chosen node
+    #   itself is distance=1 (not 0). This makes MAP-time summary differ from persisted memory
+    #   (which is shifted to "from_next_step" after the move).
+    q: Deque[Tuple[Coord, int]] = deque([(start, 1)])
     seen: Set[Coord] = {start}
     missing_warned: Set[Coord] = set()
 

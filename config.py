@@ -20,7 +20,7 @@ COMMAND_LOG_FILE: str = "commands.log"
 # IMPORTANT: anchor to project root; do NOT rely on process cwd.
 BOT_LOG_DIR: Path = Path(__file__).resolve().parent / "llm_slay_the_spire_log"
 
-LLMProvider = Literal["deepseek", "openai", "glm"]
+LLMProvider = Literal["deepseek", "openai", "glm", "qwen"]
 
 logger = logging.getLogger(__name__)
 
@@ -349,7 +349,7 @@ def save_llm_routing_config(config: "LLMRoutingConfig") -> None:
     api_keys: dict[str, str] = {}
     try:
         for p, k in (config.provider_api_keys or {}).items():
-            if p in ("deepseek", "openai", "glm") and isinstance(k, str) and k.strip():
+            if p in ("deepseek", "openai", "glm", "qwen") and isinstance(k, str) and k.strip():
                 api_keys[str(p)] = k.strip()
     except Exception:
         api_keys = {}
@@ -380,7 +380,7 @@ def _parse_provider(value: object | None, *, default: LLMProvider) -> LLMProvide
     if not isinstance(value, str):
         return default
     v = value.strip().lower()
-    if v in ("deepseek", "openai", "glm"):
+    if v in ("deepseek", "openai", "glm", "qwen"):
         return v  # type: ignore[return-value]
     return default
 
@@ -392,7 +392,7 @@ def get_llm_config() -> LLMConfig:
     - slayTheSpireLlmBot/llm_config.json (JSON object)
 
     Environment variables (optional):
-    - STS_LLM_PROVIDER: deepseek|openai|glm
+    - STS_LLM_PROVIDER: deepseek|openai|glm|qwen
     - STS_LLM_API_KEY: provider API key
     - STS_LLM_MODEL
     - STS_LLM_TEMPERATURE
@@ -506,7 +506,7 @@ def get_llm_routing_config() -> LLMRoutingConfig:
     provider_api_keys: dict[LLMProvider, str] = {}
     api_keys_obj = file_cfg.get("api_keys")
     if isinstance(api_keys_obj, dict):
-        for p in ("deepseek", "openai", "glm"):
+        for p in ("deepseek", "openai", "glm", "qwen"):
             v = api_keys_obj.get(p)
             if isinstance(v, str) and v.strip():
                 provider_api_keys[p] = v.strip()  # type: ignore[assignment]

@@ -17,3 +17,22 @@ Rules (COMBAT_REWARD):
 1. Check the Room Memory (See '### Room Memory' in '=== YOUR MEMORY ===' part
 ) to review your actions from last several turns. Then, evaluate whether the current situation still fits the plan, or if you need to make a better plan.
 2. In particular, if you had already decided to skip the card selection (or upgrade, or shop) in your room history, do not choose card! Choose other reward. If card is the only option, you should use the "proceed" command to enter next room. 
+
+**Steps to Add a Card**
+When you choose to add a card to your deck, the process is as follows:
+1. On the current page (COMBAT_REWARD), select "card".
+2. You will then enter the card selection page (CARD_REWARD), where you will see three cards and can choose one or skip.
+3. After making your choice, you will return to this COMBAT_REWARD page.
+
+**Intent Unknown**
+If an enemy's intent is unknown. Then 
+This enemy can do one of the following (But not attack!):
+- Splitting.
+- Exploding.
+- Summoning Minions.
+- Changing form.
+- Reviving itself.
+- Doing nothing.
+
+Check '=== COMBAT KNOWLEDGE (COMBAT only) ===' in your knowledge and see the enemy's skill and strategy.
+

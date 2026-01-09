@@ -344,6 +344,11 @@ class DeepSeekClient(LLMClient):
             len(prompt),
         )
 
+        # Only Qwen needs enable_thinking. Do NOT send unknown fields to other providers.
+        extra_body: dict[str, Any] | None = None
+        if self.config.provider == "qwen":
+            extra_body = {"enable_thinking": True}
+
         try:
             result = _chat_completions_create(
                 self._client,
@@ -352,6 +357,7 @@ class DeepSeekClient(LLMClient):
                 temperature=self.config.temperature,
                 max_tokens=self.config.max_tokens,
                 stream=use_stream,
+                extra_body=extra_body,
             )
         except APITimeoutError:
             logger.warning(
@@ -563,6 +569,12 @@ class OpenAIClient(LLMClient):
             len(prompt),
         )
 
+        # Qwen (DashScope) supports OpenAI-compatible `extra_body={"enable_thinking": true}`.
+        # Do NOT send it to OpenAI/GLM endpoints, they may reject unknown fields.
+        extra_body: dict[str, Any] | None = None
+        if self.config.provider == "qwen":
+            extra_body = {"enable_thinking": True}
+
         try:
             result = _chat_completions_create(
                 self._client,
@@ -571,6 +583,7 @@ class OpenAIClient(LLMClient):
                 temperature=self.config.temperature,
                 max_tokens=self.config.max_tokens,
                 stream=use_stream,
+                extra_body=extra_body,
             )
         except APITimeoutError:
             logger.warning(
@@ -741,6 +754,8 @@ def create_llm_client(config: LLMConfig) -> LLMClient:
         return OpenAIClient(config)
     if provider == "glm":
         return OpenAIClient(config)
+    if provider == "qwen":
+        return OpenAIClient(config)
     # Defensive fallback (should be impossible due to Literal typing).
     raise ValueError(f"Unsupported provider: {provider!r}")
 
@@ -780,12 +795,18 @@ def _chat_completions_create(
     temperature: float,
     max_tokens: int,
     stream: bool,
+    extra_body: dict[str, Any] | None = None,
 ) -> Any:
     """Wrapper for OpenAI SDK chat.completions.create."""
-    return client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=temperature,
-        max_tokens=max_tokens,
-        stream=stream,
-    )
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": stream,
+    }
+    if isinstance(extra_body, dict) and extra_body:
+        # OpenAI Python SDK supports `extra_body` for OpenAI-compatible endpoints.
+        # IMPORTANT: only pass this when needed (some providers reject unknown fields).
+        kwargs["extra_body"] = extra_body
+    return client.chat.completions.create(**kwargs)
